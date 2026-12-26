@@ -54,6 +54,8 @@ func newWorkspaceState(w *WindowState, target *model.OpenTarget) *WorkspaceState
 	if target.Kind == "directory" {
 		ws.tree = newTreeState(ws, target.Path)
 		ws.tree.loadDir(target.Path)
+	} else if target.Kind == "temp" {
+		ws.tabs.openTemp()
 	} else {
 		ws.tabs.openFile(target.Path)
 	}

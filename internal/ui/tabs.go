@@ -9,6 +9,8 @@ import (
 	"veda/internal/files"
 )
 
+const tempDocKey = "veda://temporary-document"
+
 // TabsState 管理一个窗口的文档标签顺序与活动标签（仅运行期）。
 type TabsState struct {
 	w  *WindowState
@@ -63,6 +65,58 @@ func (t *TabsState) openFile(path string) {
 	t.prune()
 }
 
+func (t *TabsState) openTemp() {
+	key := tempDocKey
+	if _, ok := t.docs[key]; ok {
+		t.activate(key)
+		return
+	}
+	d := newDocState(t, key)
+	d.path = ""
+	t.docs[key] = d
+	t.order.Update(func(list []string) []string {
+		if slices.Contains(list, key) {
+			return list
+		}
+		return append(append([]string(nil), list...), key)
+	})
+	t.activate(key)
+	d.initTemp()
+	t.prune()
+}
+
+func (t *TabsState) rekey(from, to string) {
+	if from == "" || to == "" || from == to {
+		return
+	}
+	d, ok := t.docs[from]
+	if !ok {
+		return
+	}
+	delete(t.docs, from)
+	t.docs[to] = d
+	replace := func(list []string) []string {
+		out := make([]string, 0, len(list))
+		for _, p := range list {
+			if p == from {
+				if !slices.Contains(out, to) {
+					out = append(out, to)
+				}
+				continue
+			}
+			if !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	t.order.Update(replace)
+	t.recent.Update(replace)
+	if t.active.Peek() == from {
+		t.active.Set(to)
+	}
+}
+
 func (t *TabsState) activate(path string) {
 	if path == "" {
 		return
@@ -112,7 +166,7 @@ func (t *TabsState) closeTab(path string) bool {
 	if !ok {
 		return false
 	}
-	d.SaveNow()
+	d.SaveNowQuiet()
 	d.dispose()
 	delete(t.docs, path)
 	t.order.Update(func(list []string) []string {
@@ -239,7 +293,7 @@ func (t *TabsState) removePaths(path string) {
 
 func (t *TabsState) saveAllSync() {
 	for _, d := range t.docs {
-		d.SaveNow()
+		d.SaveNowQuiet()
 	}
 }
 
@@ -334,7 +388,11 @@ func (t *TabsState) tabItem(path string) {
 	row.OnDragOver[string](func(_ string, in bool) {})
 	row.OnDrop[string](func(from string, _ ui.Point) { t.moveTabBefore(from, path) })
 	row.Children(func() {
-		ui.Text(fileBase(path)).Style(s.FontSize(12), s.SingleLine(true), s.MaxWidth(150))
+		if d := t.docs[path]; d != nil && d.title != nil {
+			ui.Text(d.title).Style(s.FontSize(12), s.SingleLine(true), s.MaxWidth(150))
+		} else {
+			ui.Text(fileBase(path)).Style(s.FontSize(12), s.SingleLine(true), s.MaxWidth(150))
+		}
 		closeLabel := t.w.tr("tabs.close")
 		iconButtonSized("x", closeLabel, closeLabel, 12, iconBtn, s.Padding(1, 4)).OnClick(func() {
 			t.closeTab(path)

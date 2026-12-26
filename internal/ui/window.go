@@ -31,6 +31,14 @@ type WindowState struct {
 	projectOpen *ui.Signal[bool]
 	projects    *ui.Signal[[]string]
 
+	launchQuery      *ui.Signal[string]
+	launchWorkspaces *ui.Signal[[]string]
+	launchOpen       *ui.Signal[bool]
+	newWorkspaceOpen *ui.Signal[bool]
+	newWorkspaceName *ui.Signal[string]
+	newWorkspaceLoc  *ui.Signal[string]
+	newWorkspaceErr  *ui.Signal[string]
+
 	fileDrag      *ui.Signal[bool]
 	fileDropLabel *ui.Signal[string]
 
@@ -47,19 +55,26 @@ type WindowState struct {
 
 func newWindowState(u *UI, target *model.OpenTarget, seq int) *WindowState {
 	w := &WindowState{
-		u:             u,
-		app:           u.App,
-		seq:           seq,
-		workspace:     ui.NewSignal[*WorkspaceState](nil),
-		settingsOpen:  ui.NewSignal(false),
-		settingsPage:  ui.NewSignal(0),
-		projectOpen:   ui.NewSignal(false),
-		projects:      ui.NewSignalFunc([]string(nil), slices.Equal),
-		fileDrag:      ui.NewSignal(false),
-		fileDropLabel: ui.NewSignal(""),
-		localeGen:     ui.NewSignal(0),
-		settingsDraft: ui.NewSignal(u.settings.Peek()),
-		settingsErr:   ui.NewSignal(""),
+		u:                u,
+		app:              u.App,
+		seq:              seq,
+		workspace:        ui.NewSignal[*WorkspaceState](nil),
+		settingsOpen:     ui.NewSignal(false),
+		settingsPage:     ui.NewSignal(0),
+		projectOpen:      ui.NewSignal(false),
+		projects:         ui.NewSignalFunc([]string(nil), slices.Equal),
+		launchQuery:      ui.NewSignal(""),
+		launchWorkspaces: ui.NewSignalFunc([]string(nil), slices.Equal),
+		launchOpen:       ui.NewSignal(false),
+		newWorkspaceOpen: ui.NewSignal(false),
+		newWorkspaceName: ui.NewSignal("untitled"),
+		newWorkspaceLoc:  ui.NewSignal(""),
+		newWorkspaceErr:  ui.NewSignal(""),
+		fileDrag:         ui.NewSignal(false),
+		fileDropLabel:    ui.NewSignal(""),
+		localeGen:        ui.NewSignal(0),
+		settingsDraft:    ui.NewSignal(u.settings.Peek()),
+		settingsErr:      ui.NewSignal(""),
 	}
 	u.mu.Lock()
 	u.fakeID--
@@ -67,6 +82,8 @@ func newWindowState(u *UI, target *model.OpenTarget, seq int) *WindowState {
 	u.mu.Unlock()
 	if target != nil {
 		w.initTarget(target)
+	} else {
+		w.reloadLaunchWorkspaces()
 	}
 	return w
 }
@@ -74,13 +91,18 @@ func newWindowState(u *UI, target *model.OpenTarget, seq int) *WindowState {
 // initTarget 在窗口（或测试）准备好后初始化打开目标。真实窗口中此时 win 已赋值，
 // 因此目录树与文档加载会走异步 goroutine，不阻塞主线程。
 func (w *WindowState) initTarget(target *model.OpenTarget) {
-	if target == nil || target.Path == "" {
+	if target == nil {
+		return
+	}
+	if target.Kind != "temp" && target.Path == "" {
 		return
 	}
 	if target.Kind == "directory" {
 		_, _ = w.app.RegisterWorkspace(target.Path)
 	}
-	w.app.AllowTarget(target)
+	if target.Kind != "temp" {
+		w.app.AllowTarget(target)
+	}
 	w.workspace.Set(newWorkspaceState(w, target))
 }
 
@@ -95,14 +117,31 @@ func (w *WindowState) tf(key string, vars map[string]string) string {
 func (w *WindowState) settings() model.AppSettings { return w.u.settings.Peek() }
 
 func (w *WindowState) setTarget(target *model.OpenTarget) {
-	if target == nil || target.Path == "" {
+	if target == nil {
+		return
+	}
+	if target.Kind != "temp" && target.Path == "" {
 		return
 	}
 	if target.Kind == "directory" {
 		_, _ = w.app.RegisterWorkspace(target.Path)
 	}
-	w.app.AllowTarget(target)
+	if target.Kind != "temp" {
+		w.app.AllowTarget(target)
+	}
 	apply := func() { w.initTarget(target) }
+	if w.win != nil {
+		w.win.Update(apply)
+	} else {
+		apply()
+	}
+}
+
+func (w *WindowState) openTempDocument() {
+	target := &model.OpenTarget{Kind: "temp"}
+	apply := func() {
+		w.workspace.Set(newWorkspaceState(w, target))
+	}
 	if w.win != nil {
 		w.win.Update(apply)
 	} else {
@@ -194,7 +233,7 @@ func (w *WindowState) handleKey(ev ui.KeyEvent) bool {
 		}
 		return true
 	}
-	if ev.Mods == ui.Cmd && ev.Key == ui.KeyS {
+	if ev.Key == ui.KeyS && (ev.Mods == ui.Cmd || ev.Mods == ui.Ctrl) {
 		w.saveActive()
 		return true
 	}

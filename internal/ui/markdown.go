@@ -94,7 +94,7 @@ func (d *DocState) markdownEditor(editing bool, styleWidth s.Attr) {
 		return
 	}
 	opts := richtext.EditorOptions{
-		Label:         fileBase(d.path),
+		Label:         d.displayName(),
 		ReadOnly:      !editing,
 		OnChange:      func() { d.markDirty() },
 		OnLink:        d.openLink,

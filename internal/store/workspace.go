@@ -140,6 +140,41 @@ func (s *WorkspaceStore) Add(path string) ([]string, error) {
 	return paths, nil
 }
 
+// Remove 从工作区列表中移除指定路径，不改动磁盘上的目录和文件。
+func (s *WorkspaceStore) Remove(path string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	abs, err := filepath.Abs(strings.TrimSpace(path))
+	if err != nil {
+		return nil, err
+	}
+	paths, err := readWorkspacePathsLocked()
+	if err != nil {
+		return nil, err
+	}
+	kept := make([]string, 0, len(paths))
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		pAbs, absErr := filepath.Abs(p)
+		if absErr == nil && pAbs == abs {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	normalized := normalizeWorkspacePaths(kept, true)
+	file, err := workspaceFilePath()
+	if err != nil {
+		return nil, err
+	}
+	if err := jsonutil.WriteFile(file, normalized); err != nil {
+		return nil, err
+	}
+	return normalized, nil
+}
+
 // Save 写回工作区路径列表（仅保存仍然存在的目录，去重）。
 func (s *WorkspaceStore) Save(paths []string) ([]string, error) {
 	s.mu.Lock()

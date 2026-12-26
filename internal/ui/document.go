@@ -55,7 +55,8 @@ type DocState struct {
 		ReleasePreview(string)
 		OpenURL(string) error
 	}
-	path string
+	path    string
+	tempDoc bool
 
 	// 加载状态。
 	loaded     *ui.Signal[bool]
@@ -76,6 +77,8 @@ type DocState struct {
 	writable  *ui.Signal[bool]
 	status    *ui.Signal[int]
 	saveErr   *ui.Signal[string]
+	dirtySig  *ui.Signal[bool]
+	title     *ui.Signal[string]
 	lastSaved string
 	dirty     bool
 	saveTimer *time.Timer
@@ -128,6 +131,8 @@ func newDocState(tabs *TabsState, path string) *DocState {
 		writable:       ui.NewSignal(false),
 		status:         ui.NewSignal(docStatusIdle),
 		saveErr:        ui.NewSignal(""),
+		dirtySig:       ui.NewSignal(false),
+		title:          ui.NewSignal(fileBase(path)),
 		previewMode:    ui.NewSignal(false),
 		previewState:   ui.NewSignal(previewNone),
 		previewErr:     ui.NewSignal(""),
@@ -189,6 +194,55 @@ func (d *DocState) workspacePath() string {
 		}
 	}
 	return ""
+}
+
+func (d *DocState) initTemp() {
+	d.tempDoc = true
+	d.kind = "markdown"
+	d.plain = false
+	d.isHTML = false
+	d.crlf = false
+	d.doc = richtext.NewDocument(richtext.ParseMarkdown(""))
+	d.lastSaved = ""
+	d.meta = &model.FileMeta{Name: d.w.tr("editor.untitled"), Kind: files.KindMarkdown, Writable: true, Exists: true}
+	d.writable.Set(true)
+	d.editing.Set(true)
+	d.dirty = true
+	d.dirtySig.Set(true)
+	d.refreshTitle()
+	d.status.Set(docStatusIdle)
+	d.spansVersion.Update(func(v int) int { return v + 1 })
+	d.generation.Update(func(v int) int { return v + 1 })
+	d.loaded.Set(true)
+}
+
+func (d *DocState) refreshTitle() {
+	name := fileBase(d.path)
+	if name == "" {
+		name = d.w.tr("editor.untitled")
+	}
+	if d.dirtySig.Peek() {
+		name = "*" + name
+	}
+	if d.title != nil {
+		d.title.Set(name)
+	}
+}
+
+func (d *DocState) displayName() string {
+	if d.title != nil {
+		if v := d.title.Peek(); v != "" {
+			return v
+		}
+	}
+	name := fileBase(d.path)
+	if name == "" {
+		name = d.w.tr("editor.untitled")
+	}
+	if d.dirtySig.Peek() {
+		return "*" + name
+	}
+	return name
 }
 
 func (d *DocState) load() {
@@ -270,6 +324,7 @@ func (d *DocState) applyLoad(res docLoadResult) {
 		d.spansVersion.Update(func(v int) int { return v + 1 })
 		d.generation.Update(func(v int) int { return v + 1 })
 	}
+	d.refreshTitle()
 	d.loaded.Set(true)
 	if d.pendingReveal != nil {
 		d.revealPendingMatch()
@@ -514,22 +569,47 @@ func (d *DocState) markDirty() {
 		return
 	}
 	d.dirty = true
+	d.dirtySig.Set(true)
+	d.refreshTitle()
 	if d.status.Peek() != docStatusSaving {
 		d.status.Set(docStatusIdle)
 	}
 	if d.saveTimer != nil {
 		d.saveTimer.Stop()
+		d.saveTimer = nil
+	}
+	// 临时文档在首次保存前只保存在内存里，不触发磁盘写入。
+	if d.tempDoc && d.path == "" {
+		return
 	}
 	d.saveTimer = time.AfterFunc(700*time.Millisecond, func() {
 		d.runOnMain(func() { _ = d.SaveNow() })
 	})
 }
 
-// SaveNow 同步把当前草稿写回磁盘。只在可编辑且发生编辑时写入。
+// SaveNow 把当前草稿写回磁盘；临时文档首次保存会先弹出保存位置选择框。
 func (d *DocState) SaveNow() error {
 	if d.closed || d.doc == nil {
 		return nil
 	}
+	if d.tempDoc && d.path == "" {
+		return d.saveTempAs()
+	}
+	return d.saveNowInternal()
+}
+
+// SaveNowQuiet 在关闭窗口/标签时使用：临时文档尚未落盘时直接丢弃，不弹出保存框。
+func (d *DocState) SaveNowQuiet() error {
+	if d.closed || d.doc == nil {
+		return nil
+	}
+	if d.tempDoc && d.path == "" {
+		return nil
+	}
+	return d.saveNowInternal()
+}
+
+func (d *DocState) saveNowInternal() error {
 	if d.kind != "markdown" && d.kind != "text" && d.kind != "html" {
 		return nil
 	}
@@ -537,6 +617,10 @@ func (d *DocState) SaveNow() error {
 		return nil
 	}
 	if !d.dirty && d.lastSaved == d.serialize() {
+		if d.dirtySig.Peek() {
+			d.dirtySig.Set(false)
+			d.refreshTitle()
+		}
 		return nil
 	}
 	content := d.serialize()
@@ -549,6 +633,8 @@ func (d *DocState) SaveNow() error {
 	}
 	d.lastSaved = content
 	d.dirty = false
+	d.dirtySig.Set(false)
+	d.refreshTitle()
 	d.savedGen++
 	gen := d.savedGen
 	d.status.Set(docStatusSaved)
@@ -561,6 +647,69 @@ func (d *DocState) SaveNow() error {
 		})
 	})
 	return nil
+}
+
+func (d *DocState) saveTempAs() error {
+	pick := d.w.u.pickSave
+	if pick == nil {
+		return errors.New("未配置保存对话框")
+	}
+	defaultName := d.w.tr("editor.untitled")
+	if d.w.win == nil {
+		path, err := pick(nil, defaultName)
+		if err != nil || strings.TrimSpace(path) == "" {
+			return err
+		}
+		return d.applySavePath(path)
+	}
+	parent := d.w.win
+	go func() {
+		path, err := pick(parent, defaultName)
+		if err != nil || strings.TrimSpace(path) == "" {
+			return
+		}
+		if parent.IsDestroyed() {
+			return
+		}
+		parent.Update(func() {
+			if d.closed {
+				return
+			}
+			_ = d.applySavePath(path)
+		})
+	}()
+	return nil
+}
+
+func (d *DocState) applySavePath(path string) error {
+	abs, err := filepath.Abs(strings.TrimSpace(path))
+	if err != nil {
+		return err
+	}
+	d.destroyPreview()
+	d.path = abs
+	d.tempDoc = false
+	d.meta = &model.FileMeta{
+		Name:     filepath.Base(abs),
+		Path:     abs,
+		Dir:      filepath.Dir(abs),
+		Kind:     files.KindMarkdown,
+		Writable: true,
+		Exists:   true,
+	}
+	if d.tabs != nil {
+		d.tabs.rekey(tempDocKey, abs)
+	}
+	d.writable.Set(true)
+	d.editing.Set(true)
+	d.dirty = true
+	d.dirtySig.Set(true)
+	d.refreshTitle()
+	if d.saveTimer != nil {
+		d.saveTimer.Stop()
+		d.saveTimer = nil
+	}
+	return d.saveNowInternal()
 }
 
 func (d *DocState) setEditing(editing bool) {
@@ -599,6 +748,8 @@ func (d *DocState) rewritePath(newPath string) {
 	d.destroyPreview()
 	d.path = newPath
 	d.dirty = false
+	d.dirtySig.Set(false)
+	d.refreshTitle()
 	d.loaded.Set(false)
 	d.missing.Set(false)
 	d.loadErr.Set("")
@@ -671,7 +822,7 @@ func (d *DocState) header(hasSidebar bool) {
 		s.Width(s.Fill), s.Height(40), s.NoShrink(true), s.Padding(0, 12),
 		s.Gap(8), s.Align(s.Center), s.Background(s.Palette.Background),
 	).Children(func() {
-		ui.Text(func() string { return fileBase(d.path) }).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MaxWidth(320))
+		ui.Text(d.title).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MaxWidth(320))
 		ui.Text(func() string {
 			switch d.status.Get() {
 			case docStatusSaving:
@@ -692,6 +843,12 @@ func (d *DocState) header(hasSidebar bool) {
 			return mutedText
 		}))
 		ui.Spacer()
+		ui.Show(func() bool { return d.loaded.Get() && (d.kind == "markdown" || d.kind == "text" || d.kind == "html") }, func() {
+			saveLabel := d.w.tr("menu.save")
+			iconButton("device-floppy", saveLabel, saveLabel, iconBtn).OnClick(func() {
+				_ = d.SaveNow()
+			})
+		})
 		ui.Show(func() bool { return d.kind == "markdown" }, func() {
 			headingLabel := d.w.tr("headingPanel.title")
 			iconButton("menu-2", headingLabel, headingLabel, iconBtn).OnClick(func() {

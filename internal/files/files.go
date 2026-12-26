@@ -230,6 +230,16 @@ func WriteText(path, content string) error {
 	if err != nil {
 		return err
 	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return os.WriteFile(abs, []byte(content), 0o644)
+		}
+		return err
+	}
+	if info.IsDir() {
+		return errors.New("目标不是文件")
+	}
 	if !isWritable(abs) {
 		return errors.New("文件为只读，无法保存")
 	}

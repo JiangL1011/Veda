@@ -29,6 +29,7 @@ type UI struct {
 
 	pickFile   func(parent *mygo.Window) (*model.OpenTarget, error)
 	pickFolder func(parent *mygo.Window) (*model.OpenTarget, error)
+	pickSave   func(parent *mygo.Window, defaultName string) (string, error)
 }
 
 // New 创建界面管理器并挂到应用控制器上。
@@ -46,6 +47,7 @@ func New(a *app.App) *UI {
 		byID:        map[int]*WindowState{},
 		pickFile:    defaultPickFile,
 		pickFolder:  defaultPickFolder,
+		pickSave:    defaultPickSave,
 	}
 	a.SetWindowOpener(u.openTargetWindow)
 	a.SetInitialWindowClaimer(u.claimInitialWindow)
@@ -312,6 +314,27 @@ func defaultPickFolder(parent *mygo.Window) (*model.OpenTarget, error) {
 		return nil, err
 	}
 	return &model.OpenTarget{Kind: "directory", Path: abs}, nil
+}
+
+func defaultPickSave(parent *mygo.Window, defaultName string) (string, error) {
+	if strings.TrimSpace(defaultName) == "" {
+		defaultName = "未命名.md"
+	}
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		Parent:            parent,
+		Title:             "保存",
+		DefaultPath:       defaultName,
+		CreateDirectories: true,
+		Filters:           []mygo.FileFilter{{Name: "Markdown 与文本", Extensions: []string{"md", "markdown", "txt", "text"}, MIMETypes: []string{"text/*"}}},
+	})
+	if err != nil || strings.TrimSpace(path) == "" {
+		return "", err
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return abs, nil
 }
 
 // OpenTargetNewWindow 在当前或指定窗口打开目标（用于菜单/对话框）。

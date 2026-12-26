@@ -55,11 +55,13 @@ func TestLaunchViewAndOpenFolder(t *testing.T) {
 	u, _ := newTestUI(t)
 	w := newWindowState(u, nil, 1)
 	tt := ui.NewTester(func() { w.view() }, 960, 640)
-	if !tt.HasText("VEDA") {
-		t.Fatalf("launch brand missing, texts=%v", tt.Texts())
+	if !tt.HasText("搜索工作区") {
+		t.Fatal("launch search box missing")
 	}
-	if !tt.HasText("打开一个工作区") {
-		t.Fatalf("launch title missing, texts=%v", tt.Texts())
+	for _, label := range []string{"打开", "新建工作区", "新建临时文档"} {
+		if !tt.HasText(label) {
+			t.Fatalf("launch button %q missing, texts=%v", label, tt.Texts())
+		}
 	}
 	assertClean(t, tt)
 
@@ -69,6 +71,10 @@ func TestLaunchViewAndOpenFolder(t *testing.T) {
 	u.pickFolder = func(*mygo.Window) (*model.OpenTarget, error) {
 		return &model.OpenTarget{Kind: "directory", Path: root}, nil
 	}
+	if err := tt.Click("打开"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("打开文件夹"); err != nil {
 		t.Fatal(err)
 	}
@@ -814,4 +820,200 @@ func TestWindowDisposeStopsSearchAndPreview(t *testing.T) {
 	if destroyed != 1 {
 		t.Fatalf("second dispose should be idempotent, destroyed=%d", destroyed)
 	}
+}
+
+func TestLaunchWorkspaceListSearchAndRemove(t *testing.T) {
+	u, a := newTestUI(t)
+	base := t.TempDir()
+	alpha := filepath.Join(base, "ProjectAlpha")
+	beta := filepath.Join(base, "ProjectBeta")
+	writeFile(t, filepath.Join(alpha, "a.md"), "# a")
+	writeFile(t, filepath.Join(beta, "b.md"), "# b")
+	if _, err := a.RegisterWorkspace(alpha); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.RegisterWorkspace(beta); err != nil {
+		t.Fatal(err)
+	}
+	w := newWindowState(u, nil, 1)
+	tt := ui.NewTester(func() { w.view() }, 1100, 720)
+	if !tt.HasText("ProjectAlpha") || !tt.HasText("ProjectBeta") {
+		t.Fatalf("workspace list missing items, texts=%v", tt.Texts())
+	}
+	// 搜索过滤。
+	w.launchQuery.Set("Alpha")
+	tt.Frame()
+	if !tt.HasText("ProjectAlpha") {
+		t.Fatalf("search should keep ProjectAlpha, texts=%v", tt.Texts())
+	}
+	if tt.HasText("ProjectBeta") {
+		t.Fatalf("search should filter ProjectBeta, texts=%v", tt.Texts())
+	}
+	w.launchQuery.Set("")
+	tt.Frame()
+	// 点击列表项末尾的叉按钮：仅移除配置，不删目录文件。
+	if err := tt.Click("从列表移除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	paths, err := a.WorkspacePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 1 {
+		t.Fatalf("expected one workspace after remove, got %v", paths)
+	}
+	// 目录和其中的文件都不能被删除。
+	for _, f := range []string{filepath.Join(alpha, "a.md"), filepath.Join(beta, "b.md")} {
+		if _, err := os.Stat(f); err != nil {
+			t.Fatalf("workspace file must not be deleted: %s: %v", f, err)
+		}
+	}
+	assertClean(t, tt)
+}
+
+func TestNewWorkspaceDialogCreatesAndOpens(t *testing.T) {
+	u, a := newTestUI(t)
+	w := newWindowState(u, nil, 1)
+	tt := ui.NewTester(func() { w.view() }, 1100, 720)
+	if err := tt.Click("新建工作区"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("创建一个空文件夹") {
+		t.Fatalf("new workspace dialog missing, texts=%v", tt.Texts())
+	}
+	// 不包含 Git 选项。
+	if tt.HasText("Git") || tt.HasText("git") {
+		t.Fatalf("new workspace dialog should not mention git, texts=%v", tt.Texts())
+	}
+	parent := t.TempDir()
+	w.newWorkspaceName.Set("MyNotes")
+	w.newWorkspaceLoc.Set(parent)
+	tt.Frame()
+	if !tt.HasText(filepath.Join(parent, "MyNotes")) {
+		t.Fatalf("preview path missing, texts=%v", tt.Texts())
+	}
+	if err := tt.Click("创建"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	created := filepath.Join(parent, "MyNotes")
+	if info, err := os.Stat(created); err != nil || !info.IsDir() {
+		t.Fatalf("workspace dir not created: %v", err)
+	}
+	paths, _ := a.WorkspacePaths()
+	found := false
+	for _, p := range paths {
+		if p == created {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("workspace not registered: %v", paths)
+	}
+	ws := w.workspace.Peek()
+	if ws == nil || ws.target.Kind != "directory" || ws.target.Path != created {
+		t.Fatalf("new workspace not opened: %+v", ws)
+	}
+	assertClean(t, tt)
+}
+
+func TestTempDocumentSaveShortcutAndIcon(t *testing.T) {
+	u, _ := newTestUI(t)
+	outDir := t.TempDir()
+	target := filepath.Join(outDir, "note.md")
+	picked := 0
+	u.pickSave = func(_ *mygo.Window, defaultName string) (string, error) {
+		picked++
+		if !strings.Contains(defaultName, "未命名") {
+			t.Fatalf("default save name = %q", defaultName)
+		}
+		return target, nil
+	}
+	w := newWindowState(u, nil, 1)
+	tt := ui.NewTester(func() { w.view() }, 1100, 720)
+	if err := tt.Click("新建临时文档"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	ws := w.workspace.Peek()
+	if ws == nil || ws.target.Kind != "temp" {
+		t.Fatalf("temp document not opened: %+v", ws)
+	}
+	d := ws.tabs.docs[tempDocKey]
+	if d == nil {
+		t.Fatal("temp doc missing")
+	}
+	if !d.editing.Peek() || d.kind != "markdown" {
+		t.Fatalf("temp doc should be editable markdown, editing=%v kind=%q", d.editing.Peek(), d.kind)
+	}
+	if !tt.HasText("*未命名.md") {
+		t.Fatalf("unsaved temp doc should show star, texts=%v", tt.Texts())
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("temp doc should not exist on disk before save: %v", err)
+	}
+
+	d.doc.InsertText("hello")
+	d.markDirty()
+	tt.Frame()
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("temp doc must stay in memory before explicit save: %v", err)
+	}
+	if !tt.HasText("*未命名.md") {
+		t.Fatalf("dirty temp doc should keep star, texts=%v", tt.Texts())
+	}
+
+	// Cmd+S 首次保存到磁盘。
+	if !w.handleKey(ui.KeyEvent{Key: ui.KeyS, Mods: ui.Cmd}) {
+		t.Fatal("cmd+s should be handled")
+	}
+	tt.Frame()
+	if picked != 1 {
+		t.Fatalf("save dialog picks = %d, want 1", picked)
+	}
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("saved file missing: %v", err)
+	}
+	if got := string(raw); got != "hello" {
+		t.Fatalf("saved content = %q", got)
+	}
+	if d.tempDoc || d.path != target {
+		t.Fatalf("doc should now point to disk: temp=%v path=%q", d.tempDoc, d.path)
+	}
+	if _, ok := ws.tabs.docs[target]; !ok {
+		t.Fatalf("tab should be rekeyed to saved path, docs=%v", ws.tabs.order.Peek())
+	}
+	if tt.HasText("*note.md") {
+		t.Fatalf("star should clear after save, texts=%v", tt.Texts())
+	}
+
+	// 保存后的修改通过保存图标写回同一个文件。
+	d.doc.InsertText(" world")
+	d.markDirty()
+	tt.Frame()
+	if !tt.HasText("*note.md") {
+		t.Fatalf("dirty saved doc should show star, texts=%v", tt.Texts())
+	}
+	if d.saveTimer == nil {
+		t.Fatal("saved doc should schedule autosave after edit")
+	}
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	raw, err = os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(raw); got != "hello world" {
+		t.Fatalf("saved content after icon = %q", got)
+	}
+	if tt.HasText("*note.md") {
+		t.Fatalf("star should clear after icon save, texts=%v", tt.Texts())
+	}
+	w.dispose()
+	assertClean(t, tt)
 }
