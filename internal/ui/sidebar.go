@@ -183,6 +183,43 @@ func (t *TreeState) toggleDir(path string) {
 	t.bump()
 }
 
+// revealPath 展开文件所在的所有祖先目录，并在需要时懒加载它们，
+// 使文件行在目录树中可见（例如切换标签页时）。
+func (t *TreeState) revealPath(path string) {
+	if path == "" || !files.IsSameOrInside(t.root, path) {
+		return
+	}
+	changed := false
+	var dirs []string
+	dir := filepath.Dir(path)
+	for {
+		dirs = append(dirs, dir)
+		if dir == t.root {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	for _, d := range dirs {
+		if !files.IsSameOrInside(t.root, d) {
+			continue
+		}
+		if !t.open[d] {
+			t.open[d] = true
+			changed = true
+		}
+		if !t.loaded[d] {
+			t.loadDir(d)
+		}
+	}
+	if changed {
+		t.bump()
+	}
+}
+
 func (t *TreeState) flatRows() []treeRow {
 	t.muReadRevision()
 	var out []treeRow

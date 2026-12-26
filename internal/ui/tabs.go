@@ -127,6 +127,7 @@ func (t *TabsState) activate(path string) {
 	}
 	t.active.Set(path)
 	if t.ws != nil && t.ws.tree != nil {
+		t.ws.tree.revealPath(path)
 		t.ws.tree.selected.Set(path)
 	}
 	t.recent.Update(func(list []string) []string {
@@ -222,6 +223,7 @@ func (t *TabsState) closeTabInternal(path string, save bool) bool {
 		}
 		t.active.Set(next)
 		if t.ws != nil && t.ws.tree != nil {
+			t.ws.tree.revealPath(next)
 			t.ws.tree.selected.Set(next)
 		}
 	}

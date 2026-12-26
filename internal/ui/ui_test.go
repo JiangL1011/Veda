@@ -835,6 +835,48 @@ func TestTabsReorderAndMaxTabsPrune(t *testing.T) {
 	}
 }
 
+func TestTabSwitchExpandsCollapsedTreeAncestors(t *testing.T) {
+	u, _ := newTestUI(t)
+	root := t.TempDir()
+	other := filepath.Join(root, "other.md")
+	nested := filepath.Join(root, "sub", "deep", "note.md")
+	writeFile(t, other, "other")
+	writeFile(t, nested, "note")
+	w := newWindowState(u, &model.OpenTarget{Kind: "directory", Path: root}, 1)
+	ws := w.workspace.Peek()
+	tree := ws.tree
+	ws.tabs.openFile(other)
+	// 首次打开深层文件：祖先目录尚未加载/展开，切换标签时应自动展开。
+	ws.tabs.openFile(nested)
+	ws.tabs.activate(other)
+	ws.tabs.activate(nested)
+	if got := tree.selected.Peek(); got != nested {
+		t.Fatalf("tree selection = %q, want %q", got, nested)
+	}
+	hasRow := func(path string) bool {
+		for _, r := range tree.flatRows() {
+			if r.Entry.Path == path {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasRow(nested) {
+		t.Fatalf("nested file row should be visible after tab switch, rows=%v", tree.flatRows())
+	}
+	// 手动折叠祖先目录后，再次切换标签页仍应自动展开。
+	tree.toggleDir(filepath.Join(root, "sub"))
+	tree.toggleDir(filepath.Join(root, "sub", "deep"))
+	ws.tabs.activate(other)
+	ws.tabs.activate(nested)
+	if !tree.open[filepath.Join(root, "sub")] || !tree.open[filepath.Join(root, "sub", "deep")] {
+		t.Fatal("collapsed ancestors should be expanded after tab switch")
+	}
+	if !hasRow(nested) {
+		t.Fatalf("nested file row should reappear after tab switch, rows=%v", tree.flatRows())
+	}
+}
+
 func TestTabsReorderAfterAndCloseActions(t *testing.T) {
 	u, _ := newTestUI(t)
 	root := t.TempDir()
