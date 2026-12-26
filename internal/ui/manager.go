@@ -225,7 +225,7 @@ func (u *UI) newWindow(target *model.OpenTarget, parent *mygo.Window) *mygo.Wind
 		Height:          app.DefaultWindowHeight,
 		MinWidth:        app.MinWindowWidth,
 		MinHeight:       app.MinWindowHeight,
-		BackgroundColor: "light-dark(#fafaf9, #1c1917)",
+		BackgroundColor: themeBackgroundCSS,
 		TitleBarStyle:   mygo.TitleBarHidden,
 	}
 	if runtime.GOOS == "darwin" {

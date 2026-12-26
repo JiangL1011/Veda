@@ -10,21 +10,21 @@ import (
 )
 
 var codeTokenColors = map[syntax.TokenKind]s.Color{
-	syntax.TokenKeyword:   s.LightDark(s.Hex("#9333ea"), s.Hex("#c084fc")),
-	syntax.TokenType:      s.LightDark(s.Hex("#0f766e"), s.Hex("#5eead4")),
-	syntax.TokenFunction:  s.LightDark(s.Hex("#2563eb"), s.Hex("#93c5fd")),
-	syntax.TokenVariable:  s.LightDark(s.Hex("#be123c"), s.Hex("#fda4af")),
-	syntax.TokenConstant:  s.LightDark(s.Hex("#b45309"), s.Hex("#fcd34d")),
-	syntax.TokenNumber:    s.LightDark(s.Hex("#b45309"), s.Hex("#fcd34d")),
-	syntax.TokenString:    s.LightDark(s.Hex("#15803d"), s.Hex("#86efac")),
-	syntax.TokenEscape:    s.LightDark(s.Hex("#0d9488"), s.Hex("#5eead4")),
-	syntax.TokenRegexp:    s.LightDark(s.Hex("#0d9488"), s.Hex("#5eead4")),
-	syntax.TokenComment:   s.LightDark(s.Hex("#78716c"), s.Hex("#a8a29e")),
-	syntax.TokenOperator:  s.LightDark(s.Hex("#be123c"), s.Hex("#fda4af")),
-	syntax.TokenTag:       s.LightDark(s.Hex("#b91c1c"), s.Hex("#fca5a5")),
-	syntax.TokenAttribute: s.LightDark(s.Hex("#a16207"), s.Hex("#fde047")),
-	syntax.TokenMeta:      s.LightDark(s.Hex("#6d28d9"), s.Hex("#d8b4fe")),
-	syntax.TokenHeading:   s.LightDark(s.Hex("#1d4ed8"), s.Hex("#93c5fd")),
+	syntax.TokenKeyword:   s.LightDark(s.Hex("#7a5c9e"), s.Hex("#a496bc")),
+	syntax.TokenType:      s.LightDark(s.Hex("#3f7a72"), s.Hex("#83b0a8")),
+	syntax.TokenFunction:  s.LightDark(s.Hex("#4a6fa5"), s.Hex("#86a4c7")),
+	syntax.TokenVariable:  s.LightDark(s.Hex("#a35a64"), s.Hex("#bd979c")),
+	syntax.TokenConstant:  s.LightDark(s.Hex("#9a6b3e"), s.Hex("#bfa582")),
+	syntax.TokenNumber:    s.LightDark(s.Hex("#9a6b3e"), s.Hex("#bfa582")),
+	syntax.TokenString:    s.LightDark(s.Hex("#4f7d5a"), s.Hex("#8fb396")),
+	syntax.TokenEscape:    s.LightDark(s.Hex("#3f7f7a"), s.Hex("#85b0a7")),
+	syntax.TokenRegexp:    s.LightDark(s.Hex("#3f7f7a"), s.Hex("#85b0a7")),
+	syntax.TokenComment:   s.LightDark(s.Hex("#7d7770"), s.Hex("#8e8880")),
+	syntax.TokenOperator:  s.LightDark(s.Hex("#a35a64"), s.Hex("#bd979c")),
+	syntax.TokenTag:       s.LightDark(s.Hex("#a6564f"), s.Hex("#bc918b")),
+	syntax.TokenAttribute: s.LightDark(s.Hex("#8a6b3a"), s.Hex("#bda57b")),
+	syntax.TokenMeta:      s.LightDark(s.Hex("#6f5b95"), s.Hex("#a798bf")),
+	syntax.TokenHeading:   s.LightDark(s.Hex("#45689a"), s.Hex("#8eabd0")),
 }
 
 type codeSeg struct {

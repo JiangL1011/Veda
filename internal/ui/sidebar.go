@@ -748,7 +748,7 @@ func (t *TreeState) deleteDialog() {
 					})
 				}
 				ui.Button(t.w.tr("sidebar.moveToTrash")).Disabled(func() bool { return busy.Get() }).OnClick(func() { doDelete(true) })
-				ui.Button(t.w.tr("sidebar.deleteConfirm")).Disabled(func() bool { return busy.Get() }).Style(s.Background(s.Palette.Danger), s.TextColor(s.Hex("#ffffff"))).OnClick(func() { doDelete(false) })
+				ui.Button(t.w.tr("sidebar.deleteConfirm")).Disabled(func() bool { return busy.Get() }).Style(s.Background(s.Palette.Danger), s.TextColor(s.LightDark(s.Hex("#faf9f7"), s.Hex("#1f1e1c")))).OnClick(func() { doDelete(false) })
 			})
 		})
 	})

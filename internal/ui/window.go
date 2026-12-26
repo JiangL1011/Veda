@@ -114,6 +114,7 @@ func (w *WindowState) view() {
 	c := ui.Current()
 	w.c = c
 	w.u.registerWindow(w)
+	applyVedaTheme(c)
 
 	bar := c.TitleBar()
 	root := ui.Column().Style(fillCol)
@@ -152,8 +153,8 @@ func (w *WindowState) view() {
 				ui.Box().Style(
 					s.Padding(10, 18),
 					s.Radius(10),
-					s.Background(s.Hex("#1c1917e6")),
-					s.TextColor(s.Hex("#fafaf9")),
+					s.Background(s.Palette.Inverse),
+					s.TextColor(s.Palette.InverseText),
 					s.FontSize(13),
 				).Children(func() {
 					ui.Text(func() string {

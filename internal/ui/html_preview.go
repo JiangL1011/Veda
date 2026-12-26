@@ -98,7 +98,7 @@ func (w *WindowState) createWebView(rawURL, token string) (view ui.NativeWebView
 	}
 	v, err := w.win.NewWebView(mygo.WebViewOptions{
 		URL:             rawURL,
-		BackgroundColor: "light-dark(#ffffff, #1c1917)",
+		BackgroundColor: themeBackgroundCSS,
 		Page:            mygo.PageOptions{Untrusted: true},
 	})
 	if err != nil {
