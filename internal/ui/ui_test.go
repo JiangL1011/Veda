@@ -1038,6 +1038,29 @@ func TestExternalFileOpenReusesSingleFileWindow(t *testing.T) {
 	}
 }
 
+func TestExternalFileOpenReusesTempDocumentWindow(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "note.md")
+	writeFile(t, file, "# Note")
+	w := newWindowState(u, &model.OpenTarget{Kind: "temp"}, 1)
+	u.registerWindow(w)
+
+	if got := u.openExternalFile(&model.OpenTarget{Kind: "file", Path: file}); got != w.win {
+		t.Fatal("temp document window should be reused for external file")
+	}
+	ws := w.workspace.Peek()
+	if !containsPath(ws.tabs.order.Peek(), tempDocKey) {
+		t.Fatalf("temp document tab should remain, order=%v", ws.tabs.order.Peek())
+	}
+	if !containsPath(ws.tabs.order.Peek(), file) {
+		t.Fatalf("external file should open as a new tab, order=%v", ws.tabs.order.Peek())
+	}
+	if ws.tabs.active.Peek() != file {
+		t.Fatalf("external file tab should be active, active=%q", ws.tabs.active.Peek())
+	}
+}
+
 func TestExternalFileOpenSkipsDirectoryWindow(t *testing.T) {
 	u, _ := newTestUI(t)
 	root := t.TempDir()

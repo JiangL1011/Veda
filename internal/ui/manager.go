@@ -216,6 +216,11 @@ func (u *UI) openTargetWindow(target *model.OpenTarget, parent *mygo.Window) *my
 	return u.newWindow(target, parent)
 }
 
+// isSingleFileWindowTarget 报告目标是否属于单文件窗口（已存在文件或未命名临时文档）。
+func isSingleFileWindowTarget(target *model.OpenTarget) bool {
+	return target != nil && (target.Kind == "file" || target.Kind == "temp")
+}
+
 // latestSingleFileWindow 返回最近创建且仍存在的单文件窗口。
 func (u *UI) latestSingleFileWindow() *WindowState {
 	u.mu.Lock()
@@ -226,7 +231,7 @@ func (u *UI) latestSingleFileWindow() *WindowState {
 			continue
 		}
 		cur := ws.workspace.Peek()
-		if cur == nil || cur.target == nil || cur.target.Kind != "file" {
+		if cur == nil || !isSingleFileWindowTarget(cur.target) {
 			continue
 		}
 		if latest == nil || ws.seq > latest.seq {
@@ -248,7 +253,7 @@ func (u *UI) openExternalFile(target *model.OpenTarget) *mygo.Window {
 	}
 	open := func() {
 		cur := ws.workspace.Peek()
-		if cur == nil || cur.target == nil || cur.target.Kind != "file" || cur.tabs == nil {
+		if cur == nil || !isSingleFileWindowTarget(cur.target) || cur.tabs == nil {
 			return
 		}
 		cur.tabs.openFile(target.Path)
