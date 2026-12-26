@@ -202,6 +202,12 @@ func (t *TabsState) closeTab(path string) bool {
 		}
 		t.active.Set(next)
 	}
+	// 单文件窗口没有标签页时直接关闭窗口，不保留空白窗口。
+	if len(t.order.Peek()) == 0 && t.ws != nil && t.ws.target != nil && t.ws.target.Kind != "directory" {
+		if t.w.win != nil && !t.w.win.IsDestroyed() {
+			t.w.win.Close()
+		}
+	}
 	return true
 }
 

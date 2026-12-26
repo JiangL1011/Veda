@@ -50,6 +50,7 @@ func New(a *app.App) *UI {
 		pickSave:    defaultPickSave,
 	}
 	a.SetWindowOpener(u.openTargetWindow)
+	a.SetExternalFileOpener(u.openExternalFile)
 	a.SetInitialWindowClaimer(u.claimInitialWindow)
 	a.SetPreviewKeyHandler(u.handlePreviewKey)
 	u.applyTheme(settings)
@@ -213,6 +214,51 @@ func (u *UI) claimInitialWindow(win *mygo.Window, target *model.OpenTarget) {
 // openTargetWindow 由应用控制器调用，打开目标窗口或启动页窗口。
 func (u *UI) openTargetWindow(target *model.OpenTarget, parent *mygo.Window) *mygo.Window {
 	return u.newWindow(target, parent)
+}
+
+// latestSingleFileWindow 返回最近创建且仍存在的单文件窗口。
+func (u *UI) latestSingleFileWindow() *WindowState {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	var latest *WindowState
+	for _, ws := range u.byID {
+		if ws.win != nil && ws.win.IsDestroyed() {
+			continue
+		}
+		cur := ws.workspace.Peek()
+		if cur == nil || cur.target == nil || cur.target.Kind != "file" {
+			continue
+		}
+		if latest == nil || ws.seq > latest.seq {
+			latest = ws
+		}
+	}
+	return latest
+}
+
+// openExternalFile 把外部打开的文件放进已有单文件窗口的新标签页。
+// 没有可用单文件窗口时返回 nil，由调用方新开窗口。
+func (u *UI) openExternalFile(target *model.OpenTarget) *mygo.Window {
+	if target == nil || target.Kind != "file" {
+		return nil
+	}
+	ws := u.latestSingleFileWindow()
+	if ws == nil {
+		return nil
+	}
+	open := func() {
+		cur := ws.workspace.Peek()
+		if cur == nil || cur.target == nil || cur.target.Kind != "file" || cur.tabs == nil {
+			return
+		}
+		cur.tabs.openFile(target.Path)
+	}
+	if ws.win != nil && !ws.win.IsDestroyed() {
+		ws.win.Update(open)
+		return ws.win
+	}
+	open()
+	return nil
 }
 
 func (u *UI) newWindow(target *model.OpenTarget, parent *mygo.Window) *mygo.Window {

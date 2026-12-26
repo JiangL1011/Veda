@@ -843,7 +843,16 @@ func (d *DocState) header(hasSidebar bool) {
 			return mutedText
 		}))
 		ui.Spacer()
-		ui.Show(func() bool { return d.loaded.Get() && (d.kind == "markdown" || d.kind == "text" || d.kind == "html") }, func() {
+		ui.Show(func() bool {
+			if !d.loaded.Get() || (d.kind != "markdown" && d.kind != "text" && d.kind != "html") {
+				return false
+			}
+			// 预览模式或只读模式下不显示保存按钮。
+			if !d.writable.Get() || !d.editing.Get() {
+				return false
+			}
+			return !(d.isHTML && d.previewMode.Get())
+		}, func() {
 			saveLabel := d.w.tr("menu.save")
 			iconButton("device-floppy", saveLabel, saveLabel, iconBtn).OnClick(func() {
 				_ = d.SaveNow()

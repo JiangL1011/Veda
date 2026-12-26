@@ -29,6 +29,7 @@ type App struct {
 	workspaceRoots map[string]struct{}
 	pendingDrops   map[int]*PendingFileDrop
 	opener         func(target *model.OpenTarget, parent *mygo.Window) *mygo.Window
+	externalFile   func(target *model.OpenTarget) *mygo.Window
 	claimInitial   func(win *mygo.Window, target *model.OpenTarget)
 	preview        map[string]*PreviewSession
 	previewSeq     int
@@ -63,6 +64,14 @@ func (a *App) SetWindowOpener(fn func(target *model.OpenTarget, parent *mygo.Win
 	a.mu.Unlock()
 }
 
+// SetExternalFileOpener 注册外部文件打开请求的复用回调（由 UI 层设置）：
+// 已有单文件窗口时在窗口中新建标签页并返回该窗口，否则返回 nil。
+func (a *App) SetExternalFileOpener(fn func(target *model.OpenTarget) *mygo.Window) {
+	a.mu.Lock()
+	a.externalFile = fn
+	a.mu.Unlock()
+}
+
 // SetInitialWindowClaimer 注册冷启动初始窗口被文件/关联事件占用时的回调。
 func (a *App) SetInitialWindowClaimer(fn func(win *mygo.Window, target *model.OpenTarget)) {
 	a.mu.Lock()
@@ -89,6 +98,26 @@ func (a *App) OpenTarget(target *model.OpenTarget, parent *mygo.Window) *mygo.Wi
 		return nil
 	}
 	return opener(target, parent)
+}
+
+// OpenExternalTarget 处理来自操作系统的打开请求。
+// 单文件目标优先复用已有单文件窗口；没有可复用的窗口时新开窗口。
+func (a *App) OpenExternalTarget(target *model.OpenTarget) *mygo.Window {
+	if target == nil || target.Path == "" {
+		return nil
+	}
+	if target.Kind == "file" {
+		a.AllowTarget(target)
+		a.mu.Lock()
+		opener := a.externalFile
+		a.mu.Unlock()
+		if opener != nil {
+			if win := opener(target); win != nil {
+				return win
+			}
+		}
+	}
+	return a.OpenTarget(target, nil)
 }
 
 // AllowTarget 允许后续读取目标路径（拖拽导入、媒体等）。

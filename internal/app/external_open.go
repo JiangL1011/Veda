@@ -171,7 +171,7 @@ func (c *ExternalOpenCoordinator) OpenTarget(target *model.OpenTarget) {
 		win.Focus()
 		return
 	}
-	win := c.svc.OpenTarget(target, nil)
+	win := c.svc.OpenExternalTarget(target)
 	if win != nil {
 		win.Show()
 		win.Focus()

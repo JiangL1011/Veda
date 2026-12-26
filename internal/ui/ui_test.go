@@ -1017,3 +1017,54 @@ func TestTempDocumentSaveShortcutAndIcon(t *testing.T) {
 	w.dispose()
 	assertClean(t, tt)
 }
+
+func TestExternalFileOpenReusesSingleFileWindow(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	fileA := filepath.Join(dir, "a.md")
+	fileB := filepath.Join(dir, "b.md")
+	writeFile(t, fileA, "# A")
+	writeFile(t, fileB, "# B")
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: fileA}, 1)
+	u.registerWindow(w)
+
+	u.openExternalFile(&model.OpenTarget{Kind: "file", Path: fileB})
+	ws := w.workspace.Peek()
+	if !containsPath(ws.tabs.order.Peek(), fileB) {
+		t.Fatalf("external file should open as a tab in existing single-file window, order=%v", ws.tabs.order.Peek())
+	}
+	if ws.tabs.active.Peek() != fileB {
+		t.Fatalf("external file tab should be active, active=%q", ws.tabs.active.Peek())
+	}
+}
+
+func TestExternalFileOpenSkipsDirectoryWindow(t *testing.T) {
+	u, _ := newTestUI(t)
+	root := t.TempDir()
+	file := filepath.Join(root, "note.md")
+	writeFile(t, file, "# Note")
+	w := newWindowState(u, &model.OpenTarget{Kind: "directory", Path: root}, 1)
+	u.registerWindow(w)
+
+	if got := u.openExternalFile(&model.OpenTarget{Kind: "file", Path: file}); got != nil {
+		t.Fatal("directory window should not be reused as single-file window")
+	}
+	if len(w.workspace.Peek().tabs.order.Peek()) != 0 {
+		t.Fatalf("directory window tabs should remain empty, order=%v", w.workspace.Peek().tabs.order.Peek())
+	}
+}
+
+func TestCloseLastSingleFileTabLeavesWindowEmptyForClose(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "note.md")
+	writeFile(t, file, "# Note")
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: file}, 1)
+	ws := w.workspace.Peek()
+	if !ws.tabs.closeActive() {
+		t.Fatal("closeActive should close the last tab")
+	}
+	if len(ws.tabs.order.Peek()) != 0 || ws.tabs.active.Peek() != "" {
+		t.Fatalf("last tab should be removed, order=%v active=%q", ws.tabs.order.Peek(), ws.tabs.active.Peek())
+	}
+}
