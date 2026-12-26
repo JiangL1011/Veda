@@ -25,5 +25,5 @@ func (d *DocState) textEditor(editing bool, styleWidth s.Attr, isHTML bool) {
 		SpansVersion: func() int { return d.spansVersion.Get() },
 		Spans:        d.spansForEditor,
 	}
-	richtext.Editor(d.doc, opts).Style(styleWidth)
+	richtext.EditorBase(d.doc, opts).Style(styleWidth, s.Padding(10, 12))
 }

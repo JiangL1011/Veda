@@ -109,7 +109,7 @@ func (d *DocState) markdownEditor(editing bool, styleWidth s.Attr) {
 			return false
 		},
 	}
-	richtext.Editor(d.doc, opts).Style(styleWidth)
+	richtext.EditorBase(d.doc, opts).Style(styleWidth, s.Padding(10, 12))
 }
 
 func (d *DocState) spansForEditor(p int, st richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
