@@ -144,8 +144,10 @@ func (t *TreeState) refreshDir(dir string) {
 	}, func(res dirLoadResult) {
 		if res.err == nil {
 			t.children[res.dir] = res.entries
-			t.loaded[res.dir] = true
+		} else {
+			t.children[res.dir] = nil
 		}
+		t.loaded[res.dir] = true
 		t.bump()
 	})
 }

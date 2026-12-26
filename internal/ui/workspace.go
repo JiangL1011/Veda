@@ -28,6 +28,8 @@ type WorkspaceState struct {
 	dropPrompt     *ui.Signal[*DropPromptState]
 	dropErrorsOpen *ui.Signal[bool]
 	dropErrors     *ui.Signal[[]string]
+
+	watch *workspaceWatch
 }
 
 // DropPromptState 是一次等待用户选择复制/移动的拖拽导入。
@@ -59,6 +61,7 @@ func newWorkspaceState(w *WindowState, target *model.OpenTarget) *WorkspaceState
 	} else {
 		ws.tabs.openFile(target.Path)
 	}
+	ws.startWatching()
 	return ws
 }
 
@@ -327,6 +330,7 @@ func (ws *WorkspaceState) dispose() {
 	if ws == nil {
 		return
 	}
+	ws.stopWatching()
 	if ws.tabs != nil {
 		ws.tabs.dispose()
 	}

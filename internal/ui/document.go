@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"net/url"
@@ -106,6 +107,11 @@ type DocState struct {
 
 	pendingReveal *model.SearchMatch
 
+	// 外部文件监听与本地资源追踪。
+	localAssets map[string]struct{}
+	watch       *docWatch
+	loadSeq     int
+
 	// 浮动弹窗状态（链接、远程图片）。
 	linkOpen   *ui.Signal[bool]
 	linkURL    *ui.Signal[string]
@@ -148,6 +154,7 @@ func newDocState(tabs *TabsState, path string) *DocState {
 		remoteOpen:     ui.NewSignal(false),
 		remoteURL:      ui.NewSignal(""),
 		remoteErr:      ui.NewSignal(""),
+		watch:          &docWatch{},
 	}
 	d.find = newFindState(d)
 	return d
@@ -202,6 +209,7 @@ func (d *DocState) initTemp() {
 	d.plain = false
 	d.isHTML = false
 	d.crlf = false
+	d.localAssets = nil
 	d.doc = richtext.NewDocument(richtext.ParseMarkdown(""))
 	d.lastSaved = ""
 	d.meta = &model.FileMeta{Name: d.w.tr("editor.untitled"), Kind: files.KindMarkdown, Writable: true, Exists: true}
@@ -245,39 +253,200 @@ func (d *DocState) displayName() string {
 	return name
 }
 
+func (d *DocState) readDoc(path string) docLoadResult {
+	meta, err := d.app.Stat(path)
+	if err != nil {
+		return docLoadResult{err: err.Error()}
+	}
+	if meta == nil || !meta.Exists {
+		return docLoadResult{missing: true}
+	}
+	res := docLoadResult{meta: meta, kind: classifyDoc(meta), plain: true}
+	switch res.kind {
+	case "markdown", "text", "html":
+		tf, err := d.app.ReadText(path)
+		if err != nil {
+			res.err = err.Error()
+			return res
+		}
+		res.content = tf.Content
+		res.crlf = strings.Contains(res.content, "\r\n")
+		res.plain = res.kind != "markdown"
+	case "media":
+		data, _, err := d.app.ReadMedia(path)
+		if err != nil {
+			res.mediaErr = err.Error()
+			return res
+		}
+		res.mediaData = data
+	}
+	return res
+}
+
 func (d *DocState) load() {
 	path := d.path
+	d.loadSeq++
+	seq := d.loadSeq
 	d.missing.Set(false)
 	d.loadErr.Set("")
 	runAsync(d.w, func() docLoadResult {
-		meta, err := d.app.Stat(path)
-		if err != nil {
-			return docLoadResult{err: err.Error()}
+		return d.readDoc(path)
+	}, func(res docLoadResult) {
+		if d.closed || d.loadSeq != seq || d.path != path {
+			return
 		}
-		if meta == nil || !meta.Exists {
-			return docLoadResult{missing: true}
+		d.applyLoad(res)
+	})
+}
+
+// reloadExternal 在磁盘上的文件被 Veda 之外的程序修改、删除或重建时重新读取。
+func (d *DocState) reloadExternal() {
+	d.reloadExternalMode(false)
+}
+
+// reloadExternalAssets 用于文档引用的本地资源发生变化：即使文档正文未变也重新解析附件。
+func (d *DocState) reloadExternalAssets() {
+	d.reloadExternalMode(true)
+}
+
+func (d *DocState) reloadExternalMode(force bool) {
+	if d == nil || d.closed || d.tempDoc || d.path == "" {
+		return
+	}
+	path := d.path
+	d.loadSeq++
+	seq := d.loadSeq
+	runAsync(d.w, func() docLoadResult {
+		return d.readDoc(path)
+	}, func(res docLoadResult) {
+		if d.closed || d.loadSeq != seq || d.path != path {
+			return
 		}
-		res := docLoadResult{meta: meta, kind: classifyDoc(meta), plain: true}
-		switch res.kind {
-		case "markdown", "text", "html":
-			tf, err := d.app.ReadText(path)
-			if err != nil {
-				res.err = err.Error()
-				return res
-			}
-			res.content = tf.Content
-			res.crlf = strings.Contains(res.content, "\r\n")
-			res.plain = res.kind != "markdown"
-		case "media":
-			data, _, err := d.app.ReadMedia(path)
-			if err != nil {
-				res.mediaErr = err.Error()
-				return res
-			}
-			res.mediaData = data
+		d.applyExternalLoad(res, force)
+	})
+}
+
+func (d *DocState) applyExternalLoad(res docLoadResult, force bool) {
+	if d.closed {
+		return
+	}
+	if res.err != "" {
+		d.loadErr.Set(res.err)
+		d.loaded.Set(true)
+		return
+	}
+	if res.missing || res.meta == nil {
+		d.destroyPreview()
+		d.missing.Set(true)
+		d.loadErr.Set("")
+		d.loaded.Set(true)
+		d.refreshTitle()
+		return
+	}
+	wasMissing := d.missing.Peek()
+	d.missing.Set(false)
+	d.loadErr.Set("")
+	if res.kind == "media" {
+		d.meta = res.meta
+		changed := wasMissing || d.kind != res.kind || d.mediaErr != res.mediaErr || !bytes.Equal(d.mediaData, res.mediaData)
+		d.kind = res.kind
+		d.plain = res.plain
+		d.isHTML = false
+		d.writable.Set(res.meta.Writable)
+		if !changed {
+			d.loaded.Set(true)
+			return
 		}
-		return res
-	}, d.applyLoad)
+		d.mediaData = res.mediaData
+		d.mediaErr = res.mediaErr
+		d.generation.Update(func(v int) int { return v + 1 })
+		d.refreshTitle()
+		d.loaded.Set(true)
+		return
+	}
+	isText := res.kind == "markdown" || res.kind == "text" || res.kind == "html"
+	if !isText {
+		d.meta = res.meta
+		if wasMissing || d.kind != res.kind {
+			d.kind = res.kind
+			d.plain = res.plain
+			d.isHTML = false
+			d.writable.Set(res.meta.Writable)
+			d.generation.Update(func(v int) int { return v + 1 })
+		}
+		d.refreshTitle()
+		d.loaded.Set(true)
+		return
+	}
+	if !force && !wasMissing && d.kind == res.kind && d.doc != nil && d.lastSaved == res.content {
+		d.meta = res.meta
+		d.writable.Set(res.meta.Writable)
+		if !res.meta.Writable && d.editing.Peek() {
+			d.editing.Set(false)
+		}
+		d.loaded.Set(true)
+		return
+	}
+	// 本地有未保存修改时不覆盖用户草稿，只更新元信息。
+	if d.dirty {
+		d.meta = res.meta
+		d.writable.Set(res.meta.Writable)
+		d.loaded.Set(true)
+		d.refreshTitle()
+		return
+	}
+	wasEditing := d.editing.Peek()
+	wasPreview := d.previewMode.Peek()
+	d.destroyPreview()
+	d.meta = res.meta
+	d.kind = res.kind
+	d.plain = res.plain
+	d.isHTML = res.kind == "html"
+	d.crlf = res.crlf
+	d.mediaData = nil
+	d.mediaErr = ""
+	d.writable.Set(res.meta.Writable)
+	var doc *richtext.Document
+	if d.kind == "markdown" {
+		text := d.hydrateMarkdown(richtext.ParseMarkdown(res.content))
+		doc = richtext.NewDocument(text)
+	} else {
+		doc = richtext.NewDocument(richtext.NewText(res.content))
+	}
+	d.doc = doc
+	d.lastSaved = res.content
+	d.dirty = false
+	d.dirtySig.Set(false)
+	if d.saveTimer != nil {
+		d.saveTimer.Stop()
+		d.saveTimer = nil
+	}
+	editing := wasEditing
+	if wasMissing {
+		editing = res.meta.Writable && !d.w.settings().General.AutoReadonly
+	}
+	if !res.meta.Writable {
+		editing = false
+	}
+	d.editing.Set(editing)
+	if editing {
+		d.previewMode.Set(false)
+	} else if d.isHTML {
+		d.previewMode.Set(wasPreview || wasMissing && d.w.settings().Html.DefaultView == "preview")
+	} else {
+		d.previewMode.Set(false)
+	}
+	d.clearHighlight()
+	d.spansVersion.Update(func(v int) int { return v + 1 })
+	d.generation.Update(func(v int) int { return v + 1 })
+	d.refreshTitle()
+	d.loaded.Set(true)
+	if d.isHTML && !editing && d.previewMode.Peek() && d.tabs != nil && d.tabs.active.Peek() == d.path {
+		d.ensurePreview()
+	}
+	if d.pendingReveal != nil {
+		d.revealPendingMatch()
+	}
 }
 
 func (d *DocState) applyLoad(res docLoadResult) {
@@ -334,6 +503,7 @@ func (d *DocState) applyLoad(res docLoadResult) {
 // hydrateMarkdown 给解析出的图片附件加载本地图片、读取尺寸/对齐元数据，
 // 并保留原始 URL（含 query/hash）用于保存。
 func (d *DocState) hydrateMarkdown(text richtext.Text) richtext.Text {
+	d.localAssets = map[string]struct{}{}
 	wsPath := d.workspacePath()
 	fromDir := filepath.Dir(d.path)
 	type alignFix struct {
@@ -459,6 +629,9 @@ func (d *DocState) hydrateAttachment(at *richtext.Attachment, wsPath, fromDir st
 	if err != nil {
 		d.setAttachmentPlaceholder(at, rawURL)
 		return
+	}
+	if d.localAssets != nil {
+		d.localAssets[filepath.Clean(resolved)] = struct{}{}
 	}
 	info, err := os.Stat(resolved)
 	if err != nil || info.IsDir() || info.Size() > 64<<20 {
@@ -705,6 +878,7 @@ func (d *DocState) applySavePath(path string) error {
 	d.dirty = true
 	d.dirtySig.Set(true)
 	d.refreshTitle()
+	d.startExternalWatch()
 	if d.saveTimer != nil {
 		d.saveTimer.Stop()
 		d.saveTimer = nil
@@ -750,10 +924,30 @@ func (d *DocState) rewritePath(newPath string) {
 	d.dirty = false
 	d.dirtySig.Set(false)
 	d.refreshTitle()
+	d.startExternalWatch()
 	d.loaded.Set(false)
 	d.missing.Set(false)
 	d.loadErr.Set("")
 	d.load()
+}
+
+// rewritePathKeepDraft 在外部重命名当前有未保存修改的文档时，只更新路径而保留草稿。
+func (d *DocState) rewritePathKeepDraft(newPath string) {
+	if newPath == d.path {
+		return
+	}
+	d.destroyPreview()
+	d.path = newPath
+	if d.meta != nil {
+		d.meta.Path = newPath
+		d.meta.Name = filepath.Base(newPath)
+		d.meta.Dir = filepath.Dir(newPath)
+	}
+	if d.tempDoc && d.path != "" {
+		d.tempDoc = false
+	}
+	d.refreshTitle()
+	d.startExternalWatch()
 }
 
 func (d *DocState) destroyPreview() {
@@ -784,6 +978,7 @@ func (d *DocState) dispose() {
 		d.find.timer.Stop()
 	}
 	d.destroyPreview()
+	d.stopExternalWatch()
 }
 
 func (d *DocState) view(hasSidebar bool) {
@@ -1292,6 +1487,10 @@ func (d *DocState) insertLocalImage(name string, data []byte) {
 			}
 			return
 		}
+		if d.localAssets == nil {
+			d.localAssets = map[string]struct{}{}
+		}
+		d.localAssets[filepath.Clean(res.asset.Path)] = struct{}{}
 		at := &richtext.Attachment{Name: res.asset.Name, URL: res.asset.MarkdownPath, Image: res.img}
 		d.doc.InsertAttachment(at)
 		d.markDirty()

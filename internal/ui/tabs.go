@@ -61,6 +61,7 @@ func (t *TabsState) openFile(path string) {
 		return append(append([]string(nil), list...), path)
 	})
 	t.activate(path)
+	d.startExternalWatch()
 	d.load()
 	t.prune()
 }
@@ -165,12 +166,24 @@ func (t *TabsState) prune() {
 }
 
 func (t *TabsState) closeTab(path string) bool {
+	return t.closeTabInternal(path, true)
+}
+
+// closeTabDiscarding 关闭标签页但不保存草稿，用于文件已在 Veda 外部被删除的场景，
+// 避免自动保存把已删除的文件重新写回磁盘。
+func (t *TabsState) closeTabDiscarding(path string) bool {
+	return t.closeTabInternal(path, false)
+}
+
+func (t *TabsState) closeTabInternal(path string, save bool) bool {
 	d, ok := t.docs[path]
 	if !ok {
 		return false
 	}
 	wasActive := t.active.Peek() == path
-	d.SaveNowQuiet()
+	if save {
+		d.SaveNowQuiet()
+	}
 	d.dispose()
 	delete(t.docs, path)
 	if t.ws != nil && t.ws.tree != nil && t.ws.tree.selected.Peek() == path {
@@ -375,6 +388,22 @@ func (t *TabsState) removePaths(path string) {
 	}
 	for _, p := range victims {
 		t.closeTab(p)
+	}
+}
+
+// closePathsDiscarding 关闭被外部删除的文件（或其所在目录）对应的所有标签页，不写回磁盘。
+func (t *TabsState) closePathsDiscarding(path string) {
+	if t == nil || path == "" {
+		return
+	}
+	var victims []string
+	for p := range t.docs {
+		if p == path || files.IsSameOrInside(path, p) {
+			victims = append(victims, p)
+		}
+	}
+	for _, p := range victims {
+		t.closeTabDiscarding(p)
 	}
 }
 
