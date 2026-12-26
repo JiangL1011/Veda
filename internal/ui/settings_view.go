@@ -251,11 +251,10 @@ func (w *WindowState) settingsMarkdownPage() {
 		})
 		width := ui.NewSignal(cur.Markdown.EditorWidth)
 		w.settingsRow(w.tr("settings.editorWidth"), w.tr("settings.editorWidthHint"), func() {
-			ui.TextInput(width).Placeholder("750px").Style(s.Width(140)).Label(w.tr("settings.editorWidth")).OnChange(func() {
+			ui.TextInput(width).Placeholder("750px / 60%").Style(s.Width(140)).Label(w.tr("settings.editorWidth")).OnChange(func() {
 				w.updateDraft(func(a *model.AppSettings) { a.Markdown.EditorWidth = width.Peek() })
 			})
 		})
-		ui.Text(w.tr("settings.editorWidthHint")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
