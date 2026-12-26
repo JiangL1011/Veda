@@ -32,6 +32,7 @@ func main() {
 		settings = store.DefaultSettings()
 	}
 	ui.ApplyStartupTheme(settings)
+	ui.ApplyStartupLocale(settings)
 	ui.SetUpdaterPlugin(settings.General.AutoCheckUpdates)
 
 	mygo.App.SetOpenFileExtensions(app.AssociatedFileExtensions...)

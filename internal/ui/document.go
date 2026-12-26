@@ -1356,13 +1356,13 @@ func (d *DocState) openLinkDialog() {
 
 func (d *DocState) linkDialog() {
 	ui.Dialog(d.linkOpen, func(panel ui.Element) {
-		panel.Style(s.Width(420), s.Padding(18)).Label(d.w.tr("editor.importRemoteImage"))
+		panel.Style(s.Width(420), s.Padding(18)).Label(d.w.tr("editor.linkTitle"))
 		ui.Column().Style(s.Gap(10)).Children(func() {
-			ui.Text(d.w.tr("editor.remoteImageUrl")).Style(s.FontSize(13), s.FontWeight(s.Medium))
-			ui.TextInput(d.linkURL).Placeholder("https://").Label("URL").AutoFocus()
+			ui.Text(d.w.tr("editor.linkTitle")).Style(s.FontSize(13), s.FontWeight(s.Medium))
+			ui.TextInput(d.linkURL).Placeholder("https://").Label(d.w.tr("editor.linkTitle")).AutoFocus()
 			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
 				ui.Show(func() bool { return d.doc != nil && d.doc.Formatting().Link != "" }, func() {
-					ui.Button("Remove").OnClick(func() {
+					ui.Button(d.w.tr("editor.linkRemove")).OnClick(func() {
 						if d.doc != nil {
 							d.doc.SetLink("")
 							d.markDirty()
@@ -1371,7 +1371,7 @@ func (d *DocState) linkDialog() {
 					})
 				})
 				ui.Button(d.w.tr("drop.cancel")).OnClick(func() { d.linkOpen.Set(false) })
-				ui.PrimaryButton(d.w.tr("remoteImageConfirm")).OnClick(func() {
+				ui.PrimaryButton(d.w.tr("editor.linkConfirm")).OnClick(func() {
 					if d.doc != nil {
 						d.doc.SetLink(strings.TrimSpace(d.linkURL.Peek()))
 						d.markDirty()
@@ -1388,7 +1388,7 @@ func (d *DocState) remoteImageDialog() {
 		panel.Style(s.Width(440), s.Padding(18)).Label(d.w.tr("editor.importRemoteImage"))
 		ui.Column().Style(s.Gap(10)).Children(func() {
 			ui.Text(d.w.tr("editor.remoteImagePrompt")).Style(s.FontSize(13), s.FontWeight(s.Medium))
-			ui.TextInput(d.remoteURL).Placeholder("https://").Label("URL").AutoFocus()
+			ui.TextInput(d.remoteURL).Placeholder("https://").Label(d.w.tr("editor.remoteImageUrl")).AutoFocus()
 			ui.Show(func() bool { return d.remoteErr.Get() != "" }, func() {
 				ui.Text(func() string { return d.remoteErr.Get() }).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
 			})

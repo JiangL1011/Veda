@@ -2,6 +2,7 @@ package ui
 
 import (
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 )
 
@@ -16,6 +17,7 @@ func (d *DocState) textEditor(editing bool, styleWidth s.Attr, isHTML bool) {
 	opts := richtext.EditorOptions{
 		Label:        fileBase(d.path),
 		ReadOnly:     !editing,
+		Menu:         func(m *ui.Menu) { m.EditItems() },
 		NoMarkdown:   true,
 		Font:         font,
 		FontSize:     13,

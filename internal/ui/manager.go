@@ -68,6 +68,7 @@ func (u *UI) SaveSettings(settings model.AppSettings) error {
 	}
 	u.settings.Set(saved)
 	u.applyTheme(saved)
+	applyMyGoLocale(saved.General.Language)
 	return nil
 }
 
@@ -92,6 +93,26 @@ func (u *UI) applyTheme(settings model.AppSettings) {
 // ApplyStartupTheme 在主线程启动前应用保存的主题偏好。
 func ApplyStartupTheme(settings model.AppSettings) {
 	mygo.Theme.SetSource(themeSource(settings))
+}
+
+// ApplyStartupLocale 在主线程启动前应用保存的语言，让 MyGo 自带菜单、更新窗口、
+// 查找栏与文本编辑命令等内置文案跟随 Veda 的语言设置。
+func ApplyStartupLocale(settings model.AppSettings) {
+	applyMyGoLocale(settings.General.Language)
+}
+
+func applyMyGoLocale(lang string) {
+	setUILanguage(lang)
+	defer func() { _ = recover() }()
+	mygo.App.SetLanguages("zh-Hans", "en")
+	mygo.App.SetLocale(myGoLocaleTag(lang))
+}
+
+func myGoLocaleTag(lang string) string {
+	if lang == "en" {
+		return "en"
+	}
+	return "zh-Hans"
 }
 
 // EnableUpdater 订阅更新器变化，让更新入口能实时反映可用版本。

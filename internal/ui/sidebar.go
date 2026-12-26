@@ -491,9 +491,9 @@ func (t *TreeState) creatingRow(r treeRow) {
 }
 
 func (t *TreeState) startCreate(parent, kind string) {
-	defaultName := "新建文件夹"
+	defaultName := t.w.tr("sidebar.defaultFolder")
 	if kind == "document" {
-		defaultName = "未命名.md"
+		defaultName = t.w.tr("sidebar.defaultDocument")
 	}
 	t.creating.Set(&createState{Parent: parent, Kind: kind})
 	t.createName.Set(defaultName)
@@ -514,9 +514,9 @@ func (t *TreeState) cancelCreate() {
 func (t *TreeState) commitCreate(parent, kind string) {
 	name := strings.TrimSpace(t.createName.Peek())
 	if name == "" {
-		name = "未命名.md"
+		name = t.w.tr("sidebar.defaultDocument")
 		if kind == "folder" {
-			name = "新建文件夹"
+			name = t.w.tr("sidebar.defaultFolder")
 		}
 	}
 	runAsync(t.w, func() *struct {

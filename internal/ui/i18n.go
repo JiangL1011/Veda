@@ -1,6 +1,10 @@
 package ui
 
-import "strings"
+import (
+	"strings"
+
+	_ "github.com/egoist/mygo/locales/zh-Hans"
+)
 
 // Tr 按当前语言查找文案，缺失时回退中文再回退 key 本身。
 func Tr(lang, key string) string {

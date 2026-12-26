@@ -58,16 +58,11 @@ func (w *WindowState) flushSettingsSave() {
 	}
 	if oldLang != saved.General.Language {
 		w.localeGen.Update(func(n int) int { return n + 1 })
+		if w.win != nil && !w.win.IsDestroyed() {
+			// 语言切换后重建原生菜单，让菜单标签跟随新语言。
+			w.u.SetupMenu()
+		}
 	}
-	if w.win != nil && !w.win.IsDestroyed() {
-		// 语言切换后让原生菜单与 MyGo 文案跟随。
-		applyMyGoLocale(saved.General.Language)
-	}
-}
-
-func applyMyGoLocale(lang string) {
-	defer func() { _ = recover() }()
-	mygo.App.SetLocale(lang)
 }
 
 func (w *WindowState) settingsDialog() {
