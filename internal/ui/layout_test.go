@@ -16,7 +16,7 @@ func TestCompactTitleBarMetrics(t *testing.T) {
 		t.Fatalf("mac sidebar left pad = %v, want 80", got)
 	}
 	if got := tabsLeftPad(false, mac); got != 78 {
-		t.Fatalf("mac single-file tabs left pad = %v, want 78", got)
+		t.Fatalf("mac non-workspace tabs left pad = %v, want 78", got)
 	}
 	if got := tabsLeftPad(true, mac); got != 8 {
 		t.Fatalf("mac sidebar tabs left pad = %v, want 8", got)

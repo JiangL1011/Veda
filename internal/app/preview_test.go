@@ -93,7 +93,7 @@ func TestPreviewHandlerRejectsUnknownTokenAndEscapes(t *testing.T) {
 	}
 }
 
-func TestPreviewSingleFileRootAndBridgeKeyAuth(t *testing.T) {
+func TestPreviewNonWorkspaceRootAndBridgeKeyAuth(t *testing.T) {
 	a := newTestApp(t)
 	dir := t.TempDir()
 	page := filepath.Join(dir, "leaf.html")

@@ -6,7 +6,7 @@ type GeneralSettings struct {
 	Language string `json:"language"`
 	// AutoReadonly 为 true 时文档默认以锁定状态打开；只读状态不持久化。
 	AutoReadonly bool `json:"autoReadonly"`
-	// MaxDocTabs 是每个窗口最多保留的文档标签页数量。
+	// MaxDocTabs 是每个工作区窗口最多保留的文档标签页数量；非工作区窗口不限。
 	MaxDocTabs int `json:"maxDocTabs"`
 	// DocTabsLayout 控制标签页单行滚动或多行换行显示。
 	DocTabsLayout string `json:"docTabsLayout"`

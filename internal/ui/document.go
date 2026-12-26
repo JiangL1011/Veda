@@ -1123,7 +1123,7 @@ type docBodyKey struct {
 }
 
 // headingOpenHandle 在大纲面板收起时显示在文档区左边缘中间的细长把手，
-// 目录工作区中贴在侧边栏与文档区交界处，单文件窗口中位于窗口最左侧。
+// 工作区窗口中贴在侧边栏与文档区交界处，非工作区窗口中位于窗口最左侧。
 func (d *DocState) headingOpenHandle(hasSidebar bool) {
 	ui.Show(func() bool {
 		return d.loaded.Get() && d.kind == "markdown" && !d.headingOpen.Get()

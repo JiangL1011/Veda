@@ -98,7 +98,7 @@ func WindowRectFor(x, y, width, height int) WindowRect {
 	return WindowRect{X: x, Y: y, Width: width, Height: height}
 }
 
-// TargetKind 返回目标是否为目录工作区。
+// TargetKind 返回打开目标的类型。
 func TargetKind(target *model.OpenTarget) string {
 	if target == nil {
 		return ""

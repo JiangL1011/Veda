@@ -103,7 +103,7 @@ func uniqueAssetFile(dir, name string) (*os.File, string, error) {
 
 // AssetDirectory 计算文档对应的固定资源目录：
 //   - 工作区窗口（workspacePath 非空）：<workspace>/.assets
-//   - 单文件窗口（workspacePath 为空）：<文档所在目录>/<文档名去扩展名>.assets
+//   - 非工作区窗口（workspacePath 为空）：<文档所在目录>/<文档名去扩展名>.assets
 func (a *App) AssetDirectory(workspacePath, docPath string) (string, error) {
 	if strings.TrimSpace(workspacePath) != "" {
 		base, err := filepath.Abs(workspacePath)
@@ -137,7 +137,7 @@ func (a *App) AssetDirectory(workspacePath, docPath string) (string, error) {
 }
 
 // SaveAsset 保存图片资源并以 []byte 直接写入，返回 Markdown 中应使用的相对路径。
-// workspacePath 是目录窗口的工作区根，单文件窗口传空字符串；docPath 是当前文档。
+// workspacePath 是工作区窗口的工作区根，非工作区窗口传空字符串；docPath 是当前文档。
 func (a *App) SaveAsset(workspacePath, docPath, name, contentType string, data []byte) (*model.ImportedAsset, error) {
 	if len(data) == 0 {
 		return nil, errors.New("图片内容为空")
@@ -233,7 +233,7 @@ func (a *App) ResolveImagePath(workspacePath, fromDir, src string) (string, erro
 		}
 		return direct, nil
 	}
-	// 兼容旧文档：单文件模式下沿父目录查找 assets/ 下的同名资源。
+	// 兼容旧文档：非工作区窗口下沿父目录查找 assets/ 下的同名资源。
 	if rel, err := filepath.Rel("assets", src); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		current, err := filepath.Abs(fromDir)
 		if err == nil {

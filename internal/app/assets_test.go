@@ -36,7 +36,7 @@ func TestSaveAssetInWorkspaceUsesDotAssetsAndRelativePath(t *testing.T) {
 	}
 }
 
-func TestSaveAssetSingleFileUsesDocumentNamedAssetsDir(t *testing.T) {
+func TestSaveAssetNonWorkspaceUsesDocumentNamedAssetsDir(t *testing.T) {
 	a := newTestApp(t)
 	dir := t.TempDir()
 	doc := filepath.Join(dir, "foo.md")
@@ -90,16 +90,16 @@ func TestResolveImagePathStripsMetadataAndSearches(t *testing.T) {
 		t.Fatalf("root-relative resolved = %q", got)
 	}
 
-	// 单文件模式直接按文档相对路径解析。
+	// 非工作区窗口直接按文档相对路径解析。
 	project := t.TempDir()
-	single := filepath.Join(project, "note.assets", "pic.png")
-	writeFile(t, single, "x")
+	assetPath := filepath.Join(project, "note.assets", "pic.png")
+	writeFile(t, assetPath, "x")
 	got, err = a.ResolveImagePath("", filepath.Join(project, "docs"), "../note.assets/pic.png")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != single {
-		t.Fatalf("single-file resolved = %q, want %q", got, single)
+	if got != assetPath {
+		t.Fatalf("non-workspace resolved = %q, want %q", got, assetPath)
 	}
 }
 

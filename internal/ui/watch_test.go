@@ -98,7 +98,7 @@ func TestWorkspaceExternalAddModifyDeleteRename(t *testing.T) {
 	}
 }
 
-func TestSingleFileExternalModifyAndRenameFollow(t *testing.T) {
+func TestNonWorkspaceExternalModifyAndRenameFollow(t *testing.T) {
 	u, _ := newTestUI(t)
 	dir := t.TempDir()
 	file := filepath.Join(dir, "note.md")
@@ -116,7 +116,7 @@ func TestSingleFileExternalModifyAndRenameFollow(t *testing.T) {
 	if d.path != renamed {
 		t.Fatalf("doc path = %q, want %q", d.path, renamed)
 	}
-	// 单文件窗口外部删除：关闭最后一个标签页。
+	// 非工作区窗口外部删除：关闭最后一个标签页。
 	if err := os.Remove(renamed); err != nil {
 		t.Fatal(err)
 	}

@@ -58,7 +58,7 @@ func TestExternalOpenCoordinatorConsumesSuppressionOnce(t *testing.T) {
 	}
 }
 
-func TestOpenExternalTargetPrefersExistingSingleFileWindow(t *testing.T) {
+func TestOpenExternalTargetPrefersExistingNonWorkspaceWindow(t *testing.T) {
 	a := New(nil)
 	externalCalls, fallbackCalls := 0, 0
 	a.SetExternalFileOpener(func(target *model.OpenTarget) *mygo.Window {

@@ -3,7 +3,7 @@
 - 重构分支：`refactor/mygo`
 - 目标框架：`github.com/egoist/mygo v1.0.0-beta.14`
 - 本文基于对 `main`（`742f69d`）全部 Go、前端与构建代码的静态扫描整理。
-- 结论先行：**整体重写 UI 层为 MyGo 原生 UI；Markdown 与文本编辑统一使用 `ui/richtext`；文本与 HTML 预览使用 `mygo.WebView`，按需懒创建、保留到 HTML 标签页关闭时显式 `Destroy()`；仅支持 macOS 13+ 与 Windows（不再维护 Linux），Go 1.27.3+。持久化只保留全局 `~/.veda/settings.json` 与工作区选择用的 `~/.veda/workspace.json`；打开项目时从 `workspace.json` 加载已知工作区供选择。文件索引、会话、布局、锁、工作区数据目录、迁移与路径重写全部移除。图片等资源固定保存到工作区 `.assets` 目录，单文件模式保存到与文档同名的 `<文档名>.assets` 目录。自动更新切换到 MyGo 签名更新体系。**
+- 结论先行：**整体重写 UI 层为 MyGo 原生 UI；Markdown 与文本编辑统一使用 `ui/richtext`；文本与 HTML 预览使用 `mygo.WebView`，按需懒创建、保留到 HTML 标签页关闭时显式 `Destroy()`；仅支持 macOS 13+ 与 Windows（不再维护 Linux），Go 1.27.3+。持久化只保留全局 `~/.veda/settings.json` 与工作区选择用的 `~/.veda/workspace.json`；打开项目时从 `workspace.json` 加载已知工作区供选择。文件索引、会话、布局、锁、工作区数据目录、迁移与路径重写全部移除。图片等资源固定保存到工作区 `.assets` 目录，非工作区窗口保存到与文档同名的 `<文档名>.assets` 目录。自动更新切换到 MyGo 签名更新体系。**
 
 ---
 
@@ -32,7 +32,7 @@
 - 不继续维护 Linux 构建与发布；目标平台仅 macOS 13+ 与 Windows。
 - 不新增云同步、账号、协作等在线能力。
 - 不引入移动端（iOS/Android）目标。
-- 资源目录固定：工作区窗口保存到 `<workspace>/.assets`；单文件窗口保存到文档同目录下与文档同名的 `<文档名>.assets`（例如 `note.md` → `note.assets/`）。不再提供可配置资源目录设置。
+- 资源目录固定：工作区窗口保存到 `<workspace>/.assets`；非工作区窗口保存到文档同目录下与文档同名的 `<文档名>.assets`（例如 `note.md` → `note.assets/`）。不再提供可配置资源目录设置。
 
 > 平台基线（已确认）：macOS 最低版本提升到 **13.0**，Go 提升到 **1.27.3+**，**不再维护 Linux 构建**（README、CI、打包配置、平台判断同步调整）。
 
@@ -69,7 +69,7 @@
   - 默认 1200×800，最小 720×480；背景 `#fafaf9`。
   - 工作区窗口恢复上次窗口几何（`layout.json.window`）；匹配显示器优先 `ScreenID`，其次 `ScreenName`，找不到回退主屏并 clamp 到工作区。
   - 从其他窗口打开的新窗口：尺寸为工作区 75%，相对父窗口中心向右下偏移 32，并保证落在工作区内。
-  - 关闭/退出时把最后窗口的目标写入全局 `session.json`；目录窗口同时保存窗口几何与打开标签到该工作区 `layout.json`。
+  - 关闭/退出时把最后窗口的目标写入全局 `session.json`；工作区窗口同时保存窗口几何与打开标签到该工作区 `layout.json`。
   - macOS 隐藏式标题栏（`MacTitleBarHiddenInset`），页面自绘标题栏/标签栏拖拽；非 macOS 自带窗口菜单需去掉 `CmdOrCtrl+W` 以免抢前端“关闭标签页”快捷键。
 - 菜单：应用/文件/编辑/视图/窗口/帮助；文件菜单含新建窗口、打开文件、打开文件夹、保存（派发 `veda:save` 事件）、关闭窗口；编辑/视图等用 Wails 角色。
 
@@ -89,14 +89,14 @@
   `Stat`、`ReadDir`、`ReadText`、`WriteText`、`CreateFolder`、`CreateDocument`、`Rename`、`Move`、`Delete`、`MoveToTrash`、`RevealInFileManager`、`CopyFile`。
 - 图片/资源：
   `ImportImageData`（base64 入参，最大 32 MB，按扩展名/MIME/内容嗅探限制为图片，规范化名称并生成 `name(1)` 唯一名；写入工作区/全局配置的资源目录内，返回可插入 Markdown 的相对路径）。
-  `ResolveImagePath`（相对路径解析；单文件模式按资源目录向上回退查找）、`MediaURL`（base64 绝对路径 URL）、`/__media/` 路由（仅允许 image/svg/video，需已授权路径，`Cache-Control private, max-age=60`）。
+  `ResolveImagePath`（相对路径解析；非工作区窗口按资源目录向上回退查找）、`MediaURL`（base64 绝对路径 URL）、`/__media/` 路由（仅允许 image/svg/video，需已授权路径，`Cache-Control private, max-age=60`）。
 - 预览：
   `PreviewURL`、`/__preview/` 路由。根目录为工作区（文件在工作区内）或文件所在目录；路径形如 `/__preview/<base64(root)>/<rel>`，带路径逃逸防护、扩展名白名单（HTML/CSS/JS/JSON/字体/图片/音视频/PDF 等约 40 种）、`no-cache`、HTML 注入快捷键桥接脚本（捕获带修饰键的 keydown 并用 `top.postMessage` 转发给应用页面）。
 - 路径重写/授权：
   内部维护 `roots`/`files` 允许集合；重命名/移动后重写授权集合、`file-index.json`、工作区布局/锁/会话里的路径，并调用 `store.RewritePaths` 重写 `~/.veda/**/*.json` 中的路径字符串。
 - 拖拽导入：
-  - 单文件窗口/启动页拖入：每个文件/目录新开窗口，不改动原文件。
-  - 目录窗口：读取落点 `data-drop-dir`，收敛到工作区内真实目录（越界回退根目录）；根据全局/工作区 `dragDropMode`（`ask`/`copy`/`move`）直接导入或记录 `pendingDrop` 并发 `veda:file-drop` 事件，由前端弹框调用 `ResolveFileDrop`。
+  - 启动页拖入：每个文件/目录新开窗口；非工作区窗口拖入文件：在窗口中新开标签页，拖入目录仍新开窗口，不改动原文件。
+  - 工作区窗口：读取落点 `data-drop-dir`，收敛到工作区内真实目录（越界回退根目录）；根据全局/工作区 `dragDropMode`（`ask`/`copy`/`move`）直接导入或记录 `pendingDrop` 并发 `veda:file-drop` 事件，由前端弹框调用 `ResolveFileDrop`。
   - 导入结果通过 `veda:file-drop-done` 仅发给发起窗口；来源/目标索引迁移（`TransferFileIndex`），失败项逐条收集；移动后从允许集合移除源路径。
 - 授权：
   `allow/isAllowed` 限制媒体与预览路由只能访问通过打开/对话框/拖拽授权的路径；`WriteText` 会补授权（保留原行为）。
@@ -130,8 +130,8 @@
   - `settings.json`：全局设置（含 24 项 Markdown 样式、7 组字体预设）。
   - `workspace.json`：`{workspaces: {absPath: uuid}}`。
   - `file-index.json`：`{absPath: uuid}`，所有被记录文件/目录的稳定编号。
-  - `session.json`：`{last: {kind, path, file?}}`；目录的 `path` 存工作区 UUID，单文件的 `path` 存文件 UUID，`file` 也可能存文件 UUID。
-  - `locks.json`：单文件窗口的锁定状态。
+  - `session.json`：`{last: {kind, path, file?}}`；工作区窗口的 `path` 存工作区 UUID，非工作区窗口的 `path` 存文件 UUID，`file` 也可能存文件 UUID。
+  - `locks.json`：非工作区窗口的锁定状态。
   - `update-check.json`：GitHub Release 请求缓存（ETag/payload/限流窗口）。
   - `updates/`：更新下载与安装助手临时目录。
 - 工作区目录 `~/.veda/<workspace-uuid>/`：
@@ -177,7 +177,7 @@
 
 | 区域 | 文件 | 关键行为 |
 | --- | --- | --- |
-| 启动与全局壳 | `App.tsx` | 迁移遮罩轮询（280ms）；启动页（打开文件/文件夹、拖拽打开）；文件/目录工作区；全局快捷键（搜索当前/工作区/关闭标签，关闭最后一个标签后再按关闭窗口）；HTML 预览 iframe 的 `postMessage` 快捷键转发；模态/搜索/拖拽状态 |
+| 启动与全局壳 | `App.tsx` | 迁移遮罩轮询（280ms）；启动页（打开文件/文件夹、拖拽打开）；工作区窗口与非工作区窗口；全局快捷键（搜索当前/工作区/关闭标签，关闭最后一个标签后再按关闭窗口）；HTML 预览 iframe 的 `postMessage` 快捷键转发；模态/搜索/拖拽状态 |
 | 目录树 | `Sidebar.tsx` | 懒加载子目录、目录优先排序、资源目录可隐藏、内联新建/重命名、右键菜单（重命名/定位/复制名称/相对路径/绝对路径/复制文件/删除）、删除确认（回收站/永久）、树内拖拽移动、系统文件拖拽落点高亮、宽度 180–480 持久化、拖入条目闪烁 |
 | 标签页 | `EditorPane.tsx` + `lib/docTabs.ts` | 标签最多 1–100；恢复打开标签并跳过不存在文件；单行滚动/多行换行；拖拽排序；左右滚动按钮；关闭前保存；路径重写/删除同步；面板按首次打开顺序保持挂载；标签栏即标题栏（拖动/双击最大化）；关闭全部标签后触发关窗 |
 | 文档容器 | `DocumentTab.tsx` | 加载元信息与文本；700ms 防抖自动保存；只读锁（`autoReadonly` 为真时默认只读；否则按文件持久化）；HTML 默认源码/预览且仅锁定时可预览；查找栏（120ms 防抖、搜索内存草稿、最多 2000、跳到命中）；标题栏文件名/保存状态；大纲面板（宽度 160–560 持久化、关闭/重开）；错误/缺失/加载/不支持状态；媒体查看 |
@@ -201,8 +201,8 @@
 5. 不持久化只读状态；`autoReadonly` 仅决定打开文档时的初始只读状态；只读模式仅当前窗口/标签运行期有效；只读 HTML 才可预览，进入编辑态回到源码。
 6. 编辑自动保存 700ms；重命名/移动/删除涉及已打开文档前先保存；关闭标签前保存。
 7. 查找当前文件用内存草稿（含未保存变更），工作区搜索读磁盘；工作区搜索的拖拽模式等行为由全局 `settings.json` 控制。
-8. 资源目录固定：工作区窗口的导入图片等资源保存到 `<workspace>/.assets/`；单文件窗口保存到文档同目录下 `<文档名>.assets/`（去掉原扩展名，如 `foo.md` → `foo.assets/`）；Markdown 中写入相对文档目录的正确路径；资源目录必须在对应根目录内；图片导入限制 32MB。
-9. 预览只提供白名单资源，不可越出允许根目录；工作区预览根为工作区，单文件为文件所在目录；HTML 预览走自定义协议 + `Untrusted`，不使用回环 HTTP。
+8. 资源目录固定：工作区窗口的导入图片等资源保存到 `<workspace>/.assets/`；非工作区窗口保存到文档同目录下 `<文档名>.assets/`（去掉原扩展名，如 `foo.md` → `foo.assets/`）；Markdown 中写入相对文档目录的正确路径；资源目录必须在对应根目录内；图片导入限制 32MB。
+9. 预览只提供白名单资源，不可越出允许根目录；工作区预览根为工作区，非工作区窗口为文件所在目录；HTML 预览走自定义协议 + `Untrusted`，不使用回环 HTTP。
 10. 单实例与外部打开参数/初始窗口占用/防重复打开语义不变；旧版本遗留文件保持原地不删（已废弃文件忽略）。
 11. 重命名/移动/删除只做磁盘操作与当前窗口内存状态更新（标签路径、当前路径、工作区根路径等），不维护/重写文件索引或任何 `~/.veda/**/*.json` 配置。
 12. 现有 Go 测试中 `settings/files/search` 与保留的 app 逻辑测试应通过（删除索引/迁移/布局/锁/会话/工作区覆盖层与旧自研更新测试），并新增工作区选择、`.assets` 路径、原生 UI/WebView 生命周期与 MyGo 更新集成测试。
@@ -258,7 +258,7 @@
 | Wails `Dialog` | `mygo.App.Dialog` / `window` 文件对话框 | 标题/过滤器保留 |
 | 工作区私有设置（工作区 settings.json/覆盖层/作用域） | 删除 | 只保留全局 `~/.veda/settings.json` |
 | `store` 其它持久化（file-index/session/layout/locks/workspace uuid 目录/migration/config_rewrite） | 删除 | 仅保留极简 `workspace.json`（工作区路径列表，供打开项目时选择）与全局 `settings.json` |
-| 资源目录（可配置 `resourceDirectory` / `~/.veda/assets`） | 固定目录 | 工作区 `<workspace>/.assets`；单文件 `<文档名>.assets` |
+| 资源目录（可配置 `resourceDirectory` / `~/.veda/assets`） | 固定目录 | 工作区 `<workspace>/.assets`；非工作区窗口 `<文档名>.assets` |
 | Wails `UniqueID` 单实例 | `RequestSingleInstanceLock`/`OnSecondInstance` | 标识保持 `com.jiangling.veda` |
 | Wails 浏览器打开 URL | `mygo.Shell.OpenExternal` 或系统能力 | 校验 http/https/mailto |
 | 自定义更新 | 切换到 MyGo 签名更新（`mygo.Updater` + `plugins/updater`） | 删除 `internal/update`；配置签名公钥/私钥、发布清单与增量更新；`updater` 数据放 MyGo 应用数据目录，不写 `~/.veda` |
@@ -279,7 +279,7 @@ internal/
     workspace.go               // workspace.json 读写、工作区列表/选择/登记
     external_open.go           // 文件关联/命令行/单实例/二次启动协调
     drops.go                   // 系统文件拖拽、导入决策与结果
-    assets.go                  // 图片/资源保存：工作区 .assets / 单文件 <文档名>.assets
+    assets.go                  // 图片/资源保存：工作区 .assets / 非工作区窗口 <文档名>.assets
     preview.go                 // 预览自定义协议、根目录/白名单/HTML 注入、快捷键桥
     preview_bridge.go          // 预览页 → 原生快捷键/菜单桥
     update.go                  // MyGo 更新器封装、关于信息、自动检查开关
@@ -344,15 +344,15 @@ internal/
   - **不持久化窗口几何**，不读写 `layout.json`/`session.json`；不设置 MyGo `WindowOptions.StateKey`（避免生成 `window-state.json` 等额外文件）。
   - 普通窗口固定默认 1200×800（最小 720×480）居中；从父窗口打开的子目标窗口沿用现有 `spawnWindowLayout` 规则：取屏幕工作区 75%、相对父窗口中心向右下偏移 32，并 clamp 到工作区。
   - 关闭窗口只清理运行期资源（保存当前文档、销毁 WebView），不写任何持久化状态；启动时始终进入启动页，除非有命令行/文件关联/二次启动目标。
-- 拖拽文件到启动页/单文件窗口：用根元素 `OnFileDrop`，逐项 `OpenTarget` 新窗口，保持“不改原文件”。
+- 拖拽文件到启动页：用根元素 `OnFileDrop`，逐项 `OpenTarget` 新窗口；拖入非工作区窗口的文件直接在该窗口新开标签页，保持“不改原文件”。
 
 ### 5.2 窗口壳与启动页
 
 - 根视图 `ui.Column`/`ui.Row`，背景/文字/边框/选中色使用 `s.Palette` 或自定义主题色。
 - 启动页：品牌、副标题、打开文件/打开文件夹两个大按钮，以及「打开项目」工作区选择入口；工作区候选从 `~/.veda/workspace.json` 加载（过滤已不存在的路径），用户选择后打开对应工作区；打开新文件夹时把路径登记到 `workspace.json`；左下角设置/更新入口；保留拖拽打开。
 - 有工作区时布局：
-  - 文件夹工作区：左侧边栏 + 右侧编辑区（标签栏 + 文档头部 + 内容区） + 左下角设置/更新入口（在侧边栏底部或隐藏侧边栏时悬浮）。
-  - 单文件工作区：无侧边栏，直接编辑区；顶部保留标题栏拖拽区。
+  - 工作区窗口：左侧边栏 + 右侧编辑区（标签栏 + 文档头部 + 内容区） + 左下角设置/更新入口（在侧边栏底部或隐藏侧边栏时悬浮）。
+  - 非工作区窗口：无侧边栏，直接编辑区；顶部保留标题栏拖拽区。
 - 标题栏：
   - 继续使用隐藏式标题栏（macOS `TitleBarStyle: TitleBarHiddenInset` / 跨平台 `TitleBarHidden` + `c.TitleBar()` 安全区）。
   - 标签栏空白区域用 `DragWindow()`；标签本身为可点击/可拖动元素；双击标签栏空白可最大化的行为用 `OnWindowDoubleClick`（需确认不会与标签拖拽冲突）。
@@ -437,7 +437,7 @@ internal/
   - 远程图片：`https/http` URL 只保留链接，不同步到资源目录；用 `ui/netimage.Load(url)` 异步加载为图像，加载中/失败显示占位（可用 `Attachment.Draw` 绘制占位与尺寸）；图片 URL 仍写入 Markdown。
   - 资源保存位置固定：
     - 工作区窗口：保存到 `<workspace>/.assets/`，Markdown 中写入相对当前文档所在目录的路径（如文档在 `docs/a.md`、资源在工作区根 `.assets/x.png`，则写入 `../.assets/x.png`；文档在工作区根则写入 `.assets/x.png`）。
-    - 单文件窗口：保存到文档所在目录下与文档同名的目录 `<文档名>.assets/`（去掉原扩展名，例如 `foo.md` → `foo.assets/`，`foo.txt` → `foo.assets/`）；Markdown 中写入相对文档目录的路径如 `foo.assets/x.png`。
+    - 非工作区窗口：保存到文档所在目录下与文档同名的目录 `<文档名>.assets/`（去掉原扩展名，例如 `foo.md` → `foo.assets/`，`foo.txt` → `foo.assets/`）；Markdown 中写入相对文档目录的路径如 `foo.assets/x.png`。
     - 渲染时再解析本地绝对路径，不回写绝对路径；不再使用可配置资源目录或 `~/.veda/assets`。
 - 代码块语法高亮：
   - `richtext` 不会自动做语法高亮；用 `EditorOptions.Spans` 对 `ParagraphStyle.CodeBlock` 段落调用 `ui/syntax`（`syntax.LanguageNamed(st.CodeInfo)` / `Tokenizer`）按行/状态分词并返回带颜色 `ui.Span`；`SpansVersion` 在主题/设置变化时递增。需在 Phase 0 验证 `Spans` 输入 spans 的文本/段落拆分与性能（大代码块）。
@@ -521,13 +521,13 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
 ### 5.9 拖拽、图片导入与文件操作
 
 - 资源目录固定（已确认）：
-  - 工作区窗口：`<workspace>/.assets/`；单文件窗口：`<文档所在目录>/<文档名（去扩展名）>.assets/`（如 `note.md` → `note.assets/`）。
+  - 工作区窗口：`<workspace>/.assets/`；非工作区窗口：`<文档所在目录>/<文档名（去扩展名）>.assets/`（如 `note.md` → `note.assets/`）。
   - 资源目录必须位于对应根目录内；不再有可配置资源目录设置、工作区覆盖设置，也不再向 `~/.veda/assets` 写入。
-  - 目录树因 `.` 前缀默认隐藏 `.assets`；单文件模式 `<文档名>.assets` 目录若位于同目录，按普通目录显示/可按既有隐藏规则处理。
+  - 目录树因 `.` 前缀默认隐藏 `.assets`；非工作区窗口 `<文档名>.assets` 目录若位于同目录，按普通目录显示/可按既有隐藏规则处理。
 
 - 系统拖入：
   - 每个可落点元素（启动页、目录树行、编辑区、根容器）注册 `OnFileDragOver`（显示/隐藏提示层，可读取 `transfer.Offer.Files` 名称）与 `OnFileDrop`（得到路径列表）。
-  - 目录窗口按落点目录 + 全局设置 `dragDropMode` 执行复制/移动/询问（不再有工作区覆盖）；单文件窗口逐个新开窗口。
+  - 工作区窗口按落点目录 + 全局设置 `dragDropMode` 执行复制/移动/询问（不再有工作区覆盖）；非工作区窗口拖入文件逐个新开标签页。
   - 不再需要 `data-drop-dir` HTML 属性；落点目录由元素回调闭包直接传入。
   - 拖拽提示层用原生 `ui.Box` 叠加（绝对定位/overlay），显示目标目录名。
 - 树内拖拽用 MyGo 类型化拖放，不复用系统文件拖拽 MIME。
@@ -600,7 +600,7 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
 - `internal/files`、`internal/search` 测试基本原样保留；确保 Go 1.27 通过。`internal/version`/`internal/update` 随包删除。
 - `internal/app` 中纯逻辑测试保留并去 Wails 依赖：
   - 窗口尺寸/clamp/spawn 计算（`window_test.go` 删除布局恢复/`matchSavedScreen` 用例，保留 spawn/clamp 算法测试）。
-  - 资源保存/图片导入/路径解析（`assets_test.go` 改为工作区 `.assets` 与单文件 `<文档名>.assets` 规则）。
+  - 资源保存/图片导入/路径解析（`assets_test.go` 改为工作区 `.assets` 与非工作区窗口 `<文档名>.assets` 规则）。
   - 拖拽落点解析/模式回退/结果记录（`drops_test.go`，改为新控制器 API）。
   - 预览 URL/路由/注入/逃逸（`preview_test.go`，保留 handler 单元测试 + 新增自定义协议/WebView 生命周期）。
   - 删除文件索引/移动重写配置/会话/layout/锁/迁移测试。
@@ -620,7 +620,7 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
   - handler 单测：根目录、逃逸、白名单、注入、headers、桥端点鉴权与 token 绑定。
   - `ui.Tester` 使用 `ui.TestWebView` 验证懒加载前无 WebView、首次预览显示后创建、切到非活动标签/源码/编辑态保留实例、HTML 标签关闭后销毁；`OnCleanup` 幂等。
   - 真实 GUI 手工/集成测试（macOS/Windows）：启动无 HTML 时不加载引擎；打开 HTML 预览才创建；切标签保留；关闭 HTML 标签后检查进程（`ps`/任务管理器/Activity Monitor）WebView 引擎进程退出；窗口关闭清理；快捷键从预览页转发。
-- **文件系统/拖拽集成**：临时目录测试导入复制/移动/冲突命名、树内移动、只读文件、工作区 `.assets` 与单文件 `<文档名>.assets` 资源保存路径/相对 Markdown 路径、重命名/移动只改磁盘与内存状态且不写任何索引/配置；确认不生成工作区 `settings.json`。
+- **文件系统/拖拽集成**：临时目录测试导入复制/移动/冲突命名、树内移动、只读文件、工作区 `.assets` 与非工作区窗口 `<文档名>.assets` 资源保存路径/相对 Markdown 路径、重命名/移动只改磁盘与内存状态且不写任何索引/配置；确认不生成工作区 `settings.json`。
 - **平台回归清单**：macOS（13+，arm64/x64）、Windows x64：单实例/文件关联/双击打开、启动页/工作区选择（workspace.json）、默认/子窗口定位、回收站/更新安装（MyGo 签名更新）、拖拽复制/移动、剪贴板文件、标题栏/标签拖拽、输入法（中文 IME）、图片粘贴与 `.assets` 路径、查找/搜索、全局设置持久化且无工作区覆盖设置、`~/.veda` 只有 settings.json 与 workspace.json。
 
 ### 6.3 性能与资源验收
@@ -689,7 +689,7 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
 8. 不使用回环 HTTP 方案（影响见 5.7/8.1）；依赖自定义协议能力，接受 WebView2 自定义协议响应/Range 限制。
 9. 旧版本 `~/.veda` 遗留文件保留原地不删；已废弃的工作区设置/索引/会话/布局/锁/更新缓存等被忽略。
 10. 工作区相关只保留工作区功能本身：`~/.veda/workspace.json` 保存工作区路径列表，打开项目时从这里加载数据选择要打开的工作区；文件索引、会话、布局、锁、迁移、路径重写、工作区 UUID 目录全部移除。
-11. 资源保存固定目录：工作区窗口保存到 `<workspace>/.assets/`；单文件窗口保存到文档同目录下与文档同名的 `<文档名>.assets/`（去掉原扩展名，如 `note.md` → `note.assets/`）；不再使用可配置资源目录设置或 `~/.veda/assets`。
+11. 资源保存固定目录：工作区窗口保存到 `<workspace>/.assets/`；非工作区窗口保存到文档同目录下与文档同名的 `<文档名>.assets/`（去掉原扩展名，如 `note.md` → `note.assets/`）；不再使用可配置资源目录设置或 `~/.veda/assets`。
 
 ### 8.3 仍需确认/注意
 

@@ -143,6 +143,10 @@ func (t *TabsState) activate(path string) {
 }
 
 func (t *TabsState) prune() {
+	// 非工作区窗口不限制标签页数量；上限只适用于工作区窗口。
+	if t.ws == nil || t.ws.target == nil || t.ws.target.Kind != "directory" {
+		return
+	}
 	max := t.w.settings().General.MaxDocTabs
 	if max < 1 {
 		max = 1
@@ -227,7 +231,7 @@ func (t *TabsState) closeTabInternal(path string, save bool) bool {
 			t.ws.tree.selected.Set(next)
 		}
 	}
-	// 单文件窗口没有标签页时直接关闭窗口，不保留空白窗口。
+	// 非工作区窗口没有标签页时直接关闭窗口，不保留空白窗口。
 	if len(t.order.Peek()) == 0 && t.ws != nil && t.ws.target != nil && t.ws.target.Kind != "directory" {
 		if t.w.win != nil && !t.w.win.IsDestroyed() {
 			t.w.win.Close()
@@ -477,7 +481,7 @@ func tabsLeftPad(hasSidebar bool, b ui.TitleBar) float32 {
 	if hasSidebar {
 		return 8
 	}
-	// 单文件窗口没有侧边栏，需要避开左侧窗口控件（macOS 红绿灯等）。
+	// 非工作区窗口没有侧边栏，需要避开左侧窗口控件（macOS 红绿灯等）。
 	if b.ControlsLeft > 0 || b.Left > 0 {
 		return b.Left + 8
 	}

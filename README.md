@@ -67,7 +67,7 @@ go tool mygo build -platform windows/amd64
 图片等资源固定保存到：
 
 - 工作区窗口：`<workspace>/.assets/`
-- 单文件窗口：文档同目录下 `<文档名>.assets/`（如 `note.md` → `note.assets/`）
+- 非工作区窗口：文档同目录下 `<文档名>.assets/`（如 `note.md` → `note.assets/`）
 
 ## 自动更新
 

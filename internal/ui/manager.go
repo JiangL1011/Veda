@@ -237,13 +237,13 @@ func (u *UI) openTargetWindow(target *model.OpenTarget, parent *mygo.Window) *my
 	return u.newWindow(target, parent)
 }
 
-// isSingleFileWindowTarget 报告目标是否属于单文件窗口（已存在文件或未命名临时文档）。
-func isSingleFileWindowTarget(target *model.OpenTarget) bool {
+// isNonWorkspaceWindowTarget 报告目标是否属于非工作区窗口（已存在文件或未命名临时文档）。
+func isNonWorkspaceWindowTarget(target *model.OpenTarget) bool {
 	return target != nil && (target.Kind == "file" || target.Kind == "temp")
 }
 
-// latestSingleFileWindow 返回最近创建且仍存在的单文件窗口。
-func (u *UI) latestSingleFileWindow() *WindowState {
+// latestNonWorkspaceWindow 返回最近创建且仍存在的非工作区窗口。
+func (u *UI) latestNonWorkspaceWindow() *WindowState {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	var latest *WindowState
@@ -252,7 +252,7 @@ func (u *UI) latestSingleFileWindow() *WindowState {
 			continue
 		}
 		cur := ws.workspace.Peek()
-		if cur == nil || !isSingleFileWindowTarget(cur.target) {
+		if cur == nil || !isNonWorkspaceWindowTarget(cur.target) {
 			continue
 		}
 		if latest == nil || ws.seq > latest.seq {
@@ -262,19 +262,19 @@ func (u *UI) latestSingleFileWindow() *WindowState {
 	return latest
 }
 
-// openExternalFile 把外部打开的文件放进已有单文件窗口的新标签页。
-// 没有可用单文件窗口时返回 nil，由调用方新开窗口。
+// openExternalFile 把外部打开的文件放进已有非工作区窗口的新标签页。
+// 没有可用非工作区窗口时返回 nil，由调用方新开窗口。
 func (u *UI) openExternalFile(target *model.OpenTarget) *mygo.Window {
 	if target == nil || target.Kind != "file" {
 		return nil
 	}
-	ws := u.latestSingleFileWindow()
+	ws := u.latestNonWorkspaceWindow()
 	if ws == nil {
 		return nil
 	}
 	open := func() {
 		cur := ws.workspace.Peek()
-		if cur == nil || !isSingleFileWindowTarget(cur.target) || cur.tabs == nil {
+		if cur == nil || !isNonWorkspaceWindowTarget(cur.target) || cur.tabs == nil {
 			return
 		}
 		cur.tabs.openFile(target.Path)

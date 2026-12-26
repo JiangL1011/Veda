@@ -65,7 +65,7 @@ func (a *App) SetWindowOpener(fn func(target *model.OpenTarget, parent *mygo.Win
 }
 
 // SetExternalFileOpener 注册外部文件打开请求的复用回调（由 UI 层设置）：
-// 已有单文件窗口时在窗口中新建标签页并返回该窗口，否则返回 nil。
+// 已有非工作区窗口时在窗口中新建标签页并返回该窗口，否则返回 nil。
 func (a *App) SetExternalFileOpener(fn func(target *model.OpenTarget) *mygo.Window) {
 	a.mu.Lock()
 	a.externalFile = fn
@@ -101,7 +101,7 @@ func (a *App) OpenTarget(target *model.OpenTarget, parent *mygo.Window) *mygo.Wi
 }
 
 // OpenExternalTarget 处理来自操作系统的打开请求。
-// 单文件目标优先复用已有单文件窗口；没有可复用的窗口时新开窗口。
+// 文件目标优先复用已有非工作区窗口；没有可复用的窗口时新开窗口。
 func (a *App) OpenExternalTarget(target *model.OpenTarget) *mygo.Window {
 	if target == nil || target.Path == "" {
 		return nil

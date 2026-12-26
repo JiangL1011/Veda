@@ -49,7 +49,7 @@ type createState struct {
 	Kind   string // "folder" | "document"
 }
 
-// TreeState 是目录工作区的懒加载文件树状态。
+// TreeState 是工作区窗口的懒加载文件树状态。
 type TreeState struct {
 	ws   *WorkspaceState
 	w    *WindowState

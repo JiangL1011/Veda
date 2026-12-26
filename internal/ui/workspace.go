@@ -12,7 +12,7 @@ import (
 	"veda/internal/model"
 )
 
-// WorkspaceState 是一个窗口里打开的文件或目录工作区的运行期状态。
+// WorkspaceState 是工作区窗口与非工作区窗口的运行期状态。
 type WorkspaceState struct {
 	w   *WindowState
 	u   *UI

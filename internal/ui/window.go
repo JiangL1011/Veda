@@ -291,6 +291,13 @@ func (w *WindowState) handleDroppedFiles(files []string, hintDir string) {
 	ws := w.workspace.Peek()
 	if ws == nil || ws.target.Kind != "directory" {
 		for _, target := range app.DroppedTargets(files) {
+			// 非工作区窗口（含临时文档）里拖入的普通文件直接作为新标签页打开；
+			// 目录仍然交给新窗口。
+			if ws != nil && isNonWorkspaceWindowTarget(ws.target) && ws.tabs != nil && target.Kind == "file" {
+				w.app.AllowTarget(target)
+				ws.tabs.openFile(target.Path)
+				continue
+			}
 			w.u.OpenTargetNewWindow(target, w.win)
 		}
 		return

@@ -97,7 +97,7 @@ func TestLaunchViewAndOpenFolder(t *testing.T) {
 	assertClean(t, tt)
 }
 
-func TestSingleFileDocOpenReadonlyAndSave(t *testing.T) {
+func TestNonWorkspaceDocOpenReadonlyAndSave(t *testing.T) {
 	u, _ := newTestUI(t)
 	dir := t.TempDir()
 	file := filepath.Join(dir, "note.md")
@@ -835,6 +835,52 @@ func TestTabsReorderAndMaxTabsPrune(t *testing.T) {
 	}
 }
 
+func TestNonWorkspaceWindowDropOpensTabsWithoutLimit(t *testing.T) {
+	u, a := newTestUI(t)
+	s, _ := a.Settings()
+	s.General.MaxDocTabs = 1
+	if _, err := a.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	u.settings.Set(s)
+	dir := t.TempDir()
+	fileA := filepath.Join(dir, "a.md")
+	fileB := filepath.Join(dir, "b.md")
+	fileC := filepath.Join(dir, "c.md")
+	writeFile(t, fileA, "# A")
+	writeFile(t, fileB, "# B")
+	writeFile(t, fileC, "# C")
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: fileA}, 1)
+	ws := w.workspace.Peek()
+
+	w.handleDroppedFiles([]string{fileB, fileC}, "")
+	order := ws.tabs.order.Peek()
+	if len(order) != 3 || !containsPath(order, fileA) || !containsPath(order, fileB) || !containsPath(order, fileC) {
+		t.Fatalf("dropped files should open as tabs without limit, order=%v", order)
+	}
+	if ws.tabs.active.Peek() != fileC {
+		t.Fatalf("last dropped file should be active, active=%q", ws.tabs.active.Peek())
+	}
+}
+
+func TestTempDocumentWindowDropOpensTabs(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "note.md")
+	writeFile(t, file, "# Note")
+	w := newWindowState(u, &model.OpenTarget{Kind: "temp"}, 1)
+	ws := w.workspace.Peek()
+
+	w.handleDroppedFiles([]string{file}, "")
+	order := ws.tabs.order.Peek()
+	if !containsPath(order, tempDocKey) || !containsPath(order, file) {
+		t.Fatalf("dropped file should open alongside temp document, order=%v", order)
+	}
+	if ws.tabs.active.Peek() != file {
+		t.Fatalf("dropped file should be active, active=%q", ws.tabs.active.Peek())
+	}
+}
+
 func TestTabSwitchExpandsCollapsedTreeAncestors(t *testing.T) {
 	u, _ := newTestUI(t)
 	root := t.TempDir()
@@ -1188,7 +1234,7 @@ func TestTempDocumentSaveShortcutAndIcon(t *testing.T) {
 	assertClean(t, tt)
 }
 
-func TestExternalFileOpenReusesSingleFileWindow(t *testing.T) {
+func TestExternalFileOpenReusesNonWorkspaceWindow(t *testing.T) {
 	u, _ := newTestUI(t)
 	dir := t.TempDir()
 	fileA := filepath.Join(dir, "a.md")
@@ -1201,7 +1247,7 @@ func TestExternalFileOpenReusesSingleFileWindow(t *testing.T) {
 	u.openExternalFile(&model.OpenTarget{Kind: "file", Path: fileB})
 	ws := w.workspace.Peek()
 	if !containsPath(ws.tabs.order.Peek(), fileB) {
-		t.Fatalf("external file should open as a tab in existing single-file window, order=%v", ws.tabs.order.Peek())
+		t.Fatalf("external file should open as a tab in existing non-workspace window, order=%v", ws.tabs.order.Peek())
 	}
 	if ws.tabs.active.Peek() != fileB {
 		t.Fatalf("external file tab should be active, active=%q", ws.tabs.active.Peek())
@@ -1231,7 +1277,7 @@ func TestExternalFileOpenReusesTempDocumentWindow(t *testing.T) {
 	}
 }
 
-func TestExternalFileOpenSkipsDirectoryWindow(t *testing.T) {
+func TestExternalFileOpenSkipsWorkspaceWindow(t *testing.T) {
 	u, _ := newTestUI(t)
 	root := t.TempDir()
 	file := filepath.Join(root, "note.md")
@@ -1240,14 +1286,14 @@ func TestExternalFileOpenSkipsDirectoryWindow(t *testing.T) {
 	u.registerWindow(w)
 
 	if got := u.openExternalFile(&model.OpenTarget{Kind: "file", Path: file}); got != nil {
-		t.Fatal("directory window should not be reused as single-file window")
+		t.Fatal("workspace window should not be reused as non-workspace window")
 	}
 	if len(w.workspace.Peek().tabs.order.Peek()) != 0 {
-		t.Fatalf("directory window tabs should remain empty, order=%v", w.workspace.Peek().tabs.order.Peek())
+		t.Fatalf("workspace window tabs should remain empty, order=%v", w.workspace.Peek().tabs.order.Peek())
 	}
 }
 
-func TestCloseLastSingleFileTabLeavesWindowEmptyForClose(t *testing.T) {
+func TestCloseLastNonWorkspaceTabLeavesWindowEmptyForClose(t *testing.T) {
 	u, _ := newTestUI(t)
 	dir := t.TempDir()
 	file := filepath.Join(dir, "note.md")
