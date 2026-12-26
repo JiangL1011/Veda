@@ -467,7 +467,7 @@ func TestSettingsDialogAndPersistence(t *testing.T) {
 	if loaded.General.Theme != "dark" || loaded.Markdown.EditorWidth != "60%" || loaded.General.MaxDocTabs != before+1 {
 		t.Fatalf("persisted settings: %+v", loaded)
 	}
-	if u.Settings().Peek().General.Theme != "dark" {
+	if u.settings.Peek().General.Theme != "dark" {
 		t.Fatal("shared settings signal not updated")
 	}
 	// 切到快捷键页面。
@@ -580,7 +580,7 @@ func TestFileDropCopyAskAndTreeRefresh(t *testing.T) {
 	assertClean(t, tt)
 }
 
-func TestProjectPickerUsesWorkspaceList(t *testing.T) {
+func TestLaunchWorkspaceRowOpensWorkspace(t *testing.T) {
 	u, a := newTestUI(t)
 	base := t.TempDir()
 	project := filepath.Join(base, "ProjectA")
@@ -590,10 +590,8 @@ func TestProjectPickerUsesWorkspaceList(t *testing.T) {
 	}
 	w := newWindowState(u, nil, 1)
 	tt := ui.NewTester(func() { w.view() }, 1000, 700)
-	w.openProjectPicker()
-	tt.Frame()
 	if !tt.HasText("ProjectA") {
-		t.Fatalf("project picker missing workspace, texts=%v", tt.Texts())
+		t.Fatalf("launch list missing workspace, texts=%v", tt.Texts())
 	}
 	if err := tt.Click("ProjectA"); err != nil {
 		t.Fatal(err)
@@ -604,7 +602,7 @@ func TestProjectPickerUsesWorkspaceList(t *testing.T) {
 		t.Fatalf("workspace not opened: %+v", ws)
 	}
 	if !tt.HasText("readme.md") {
-		t.Fatalf("tree missing file after project open, texts=%v", tt.Texts())
+		t.Fatalf("tree missing file after workspace open, texts=%v", tt.Texts())
 	}
 	assertClean(t, tt)
 }
@@ -829,7 +827,7 @@ func TestTabsReorderAndMaxTabsPrune(t *testing.T) {
 		t.Fatal("oldest tab should be dropped")
 	}
 	// 拖拽排序：把 c 移到 b 前面。
-	ws.tabs.moveTabBefore(files[2], files[1])
+	ws.tabs.moveTab(files[2], files[1], false)
 	if got := ws.tabs.order.Peek(); len(got) != 2 || got[0] != files[2] || got[1] != files[1] {
 		t.Fatalf("order after move = %v", got)
 	}
@@ -855,7 +853,7 @@ func TestNonWorkspaceWindowDropOpensTabsWithoutLimit(t *testing.T) {
 
 	w.handleDroppedFiles([]string{fileB, fileC}, "")
 	order := ws.tabs.order.Peek()
-	if len(order) != 3 || !containsPath(order, fileA) || !containsPath(order, fileB) || !containsPath(order, fileC) {
+	if len(order) != 3 || !slices.Contains(order, fileA) || !slices.Contains(order, fileB) || !slices.Contains(order, fileC) {
 		t.Fatalf("dropped files should open as tabs without limit, order=%v", order)
 	}
 	if ws.tabs.active.Peek() != fileC {
@@ -873,7 +871,7 @@ func TestTempDocumentWindowDropOpensTabs(t *testing.T) {
 
 	w.handleDroppedFiles([]string{file}, "")
 	order := ws.tabs.order.Peek()
-	if !containsPath(order, tempDocKey) || !containsPath(order, file) {
+	if !slices.Contains(order, tempDocKey) || !slices.Contains(order, file) {
 		t.Fatalf("dropped file should open alongside temp document, order=%v", order)
 	}
 	if ws.tabs.active.Peek() != file {
@@ -1246,7 +1244,7 @@ func TestExternalFileOpenReusesNonWorkspaceWindow(t *testing.T) {
 
 	u.openExternalFile(&model.OpenTarget{Kind: "file", Path: fileB})
 	ws := w.workspace.Peek()
-	if !containsPath(ws.tabs.order.Peek(), fileB) {
+	if !slices.Contains(ws.tabs.order.Peek(), fileB) {
 		t.Fatalf("external file should open as a tab in existing non-workspace window, order=%v", ws.tabs.order.Peek())
 	}
 	if ws.tabs.active.Peek() != fileB {
@@ -1266,10 +1264,10 @@ func TestExternalFileOpenReusesTempDocumentWindow(t *testing.T) {
 		t.Fatal("temp document window should be reused for external file")
 	}
 	ws := w.workspace.Peek()
-	if !containsPath(ws.tabs.order.Peek(), tempDocKey) {
+	if !slices.Contains(ws.tabs.order.Peek(), tempDocKey) {
 		t.Fatalf("temp document tab should remain, order=%v", ws.tabs.order.Peek())
 	}
-	if !containsPath(ws.tabs.order.Peek(), file) {
+	if !slices.Contains(ws.tabs.order.Peek(), file) {
 		t.Fatalf("external file should open as a new tab, order=%v", ws.tabs.order.Peek())
 	}
 	if ws.tabs.active.Peek() != file {

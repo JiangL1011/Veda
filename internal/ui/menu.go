@@ -1,13 +1,9 @@
 package ui
 
 import (
-	"path/filepath"
 	"runtime"
 
 	"github.com/egoist/mygo"
-
-	"veda/internal/app"
-	"veda/internal/model"
 )
 
 func (u *UI) windowForFocused(win *mygo.Window) *WindowState {
@@ -63,7 +59,6 @@ func NewAppMenu(u *UI) *mygo.Menu {
 						return
 					}
 					mygo.RunOnMain(func() {
-						_, _ = u.App.RegisterWorkspace(target.Path)
 						u.OpenTargetNewWindow(target, parent)
 					})
 				}()
@@ -109,14 +104,3 @@ func NewAppMenu(u *UI) *mygo.Menu {
 	items = append(items, &mygo.MenuItem{Role: mygo.RoleHelp})
 	return mygo.NewMenu(items)
 }
-
-// MenuPickTarget 供菜单回调复用的打开目标辅助（逻辑同 LaunchPage）。
-func MenuPickTarget(kind, path string) *model.OpenTarget {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return nil
-	}
-	return &model.OpenTarget{Kind: kind, Path: abs}
-}
-
-var _ = app.AssociatedFileExtensions

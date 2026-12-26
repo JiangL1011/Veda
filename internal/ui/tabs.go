@@ -47,9 +47,8 @@ func (t *TabsState) openFile(path string) {
 	if path == "" {
 		return
 	}
-	if d, ok := t.docs[path]; ok {
+	if _, ok := t.docs[path]; ok {
 		t.activate(path)
-		_ = d
 		return
 	}
 	d := newDocState(t, path)
@@ -297,10 +296,6 @@ func (t *TabsState) closeRight(anchor string) {
 
 func (t *TabsState) closeAll() {
 	t.closeMany(append([]string(nil), t.order.Peek()...), "")
-}
-
-func (t *TabsState) moveTabBefore(from, target string) {
-	t.moveTab(from, target, false)
 }
 
 func (t *TabsState) moveTab(from, target string, after bool) {
@@ -557,8 +552,4 @@ func (t *TabsState) docPane(hasSidebar bool) {
 			})
 		})
 	})
-}
-
-func containsPath(paths []string, p string) bool {
-	return slices.Contains(paths, p)
 }

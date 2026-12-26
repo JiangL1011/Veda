@@ -32,7 +32,6 @@ type App struct {
 	externalFile   func(target *model.OpenTarget) *mygo.Window
 	claimInitial   func(win *mygo.Window, target *model.OpenTarget)
 	preview        map[string]*PreviewSession
-	previewSeq     int
 	onPreviewKey   func(session *PreviewSession, ev PreviewKeyEvent)
 }
 
@@ -387,18 +386,6 @@ func (a *App) CopyFile(path string) error {
 	}
 	a.Allow(abs)
 	return files.CopyFileToClipboard(abs)
-}
-
-// ResolvePath 把目录和一个（可能是相对的）路径拼接起来。
-func (a *App) ResolvePath(fromDir, src string) (string, error) {
-	src = strings.TrimSpace(src)
-	if src == "" {
-		return "", errors.New("空路径")
-	}
-	if filepath.IsAbs(src) {
-		return filepath.Clean(src), nil
-	}
-	return filepath.Clean(filepath.Join(fromDir, src)), nil
 }
 
 // SearchContent 在内存草稿里匹配查询词。

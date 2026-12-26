@@ -46,6 +46,14 @@ func sidebarHeaderLeftPad(b ui.TitleBar) float32 {
 	return 10
 }
 
+// searchModeButton 创建查找/搜索共用的模式切换按钮，点击后翻转 sig 并触发 onChange。
+func searchModeButton(w *WindowState, label string, sig *ui.Signal[bool], tipKey string, onChange func()) {
+	ui.Button(label).Tooltip(w.tr(tipKey)).Style(toolBtn, sDynamicChecked(sig)).OnClick(func() {
+		sig.Set(!sig.Peek())
+		onChange()
+	})
+}
+
 func sDynamicChecked(sig *ui.Signal[bool]) s.Attr {
 	return s.Dynamic(func() s.Attr {
 		if sig.Get() {

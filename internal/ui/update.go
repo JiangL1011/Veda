@@ -47,15 +47,6 @@ func availableVersion() (version string) {
 	return updater.AvailableVersion()
 }
 
-func automaticChecks() (on bool) {
-	defer func() {
-		if recover() != nil {
-			on = true
-		}
-	}()
-	return updater.AutomaticChecks()
-}
-
 func setAutomaticChecks(on bool) {
 	defer func() { _ = recover() }()
 	updater.SetAutomaticChecks(on)

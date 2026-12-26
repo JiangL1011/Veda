@@ -3,6 +3,7 @@ package ui
 import (
 	"path/filepath"
 	"slices"
+	"strconv"
 
 	"github.com/egoist/mygo/ui"
 
@@ -25,18 +26,11 @@ type WorkspaceState struct {
 
 	sidebarWidth *ui.Signal[float32]
 
-	dropPrompt     *ui.Signal[*DropPromptState]
+	dropPrompt     *ui.Signal[*app.PendingFileDrop]
 	dropErrorsOpen *ui.Signal[bool]
 	dropErrors     *ui.Signal[[]string]
 
 	watch *workspaceWatch
-}
-
-// DropPromptState 是一次等待用户选择复制/移动的拖拽导入。
-type DropPromptState struct {
-	Files     []string
-	DestDir   string
-	Workspace string
 }
 
 func newWorkspaceState(w *WindowState, target *model.OpenTarget) *WorkspaceState {
@@ -47,7 +41,7 @@ func newWorkspaceState(w *WindowState, target *model.OpenTarget) *WorkspaceState
 		target:         target,
 		tabs:           newTabsState(w),
 		sidebarWidth:   ui.NewSignal(float32(256)),
-		dropPrompt:     ui.NewSignal[*DropPromptState](nil),
+		dropPrompt:     ui.NewSignal[*app.PendingFileDrop](nil),
 		dropErrorsOpen: ui.NewSignal(false),
 		dropErrors:     ui.NewSignalFunc([]string(nil), slices.Equal),
 		search:         newWorkspaceSearchState(w),
@@ -149,7 +143,7 @@ func (ws *WorkspaceState) sidebarView(bar ui.Reader[ui.TitleBar]) {
 			ws.w.handleDroppedFiles(files, ws.target.Path)
 		}).Children(func() {
 			if ws.tree != nil {
-				ws.tree.rowsView(ws.target.Path)
+				ws.tree.rowsView()
 			}
 		})
 		ui.Box().Style(dividerH)
@@ -215,7 +209,7 @@ func (ws *WorkspaceState) handleSystemDrop(files []string, hintDir string) {
 		return
 	}
 	ws.app.RememberPendingDrop(ws.w.id, &app.PendingFileDrop{Files: files, DestDir: destDir, Workspace: workspace})
-	ws.dropPrompt.Set(&DropPromptState{Files: files, DestDir: destDir, Workspace: workspace})
+	ws.dropPrompt.Set(&app.PendingFileDrop{Files: files, DestDir: destDir, Workspace: workspace})
 }
 
 func (ws *WorkspaceState) applyDropOutcome(outcome *model.FileDropOutcome) {
@@ -223,7 +217,7 @@ func (ws *WorkspaceState) applyDropOutcome(outcome *model.FileDropOutcome) {
 		return
 	}
 	if ws.tree != nil {
-		ws.tree.refreshDir(outcome.DestDir)
+		ws.tree.loadDir(outcome.DestDir)
 		flash := map[string]bool{}
 		for _, entry := range outcome.Imported {
 			flash[entry.Path] = true
@@ -269,11 +263,11 @@ func (ws *WorkspaceState) resolveDrop(action string) {
 }
 
 func (ws *WorkspaceState) dropDialogs() {
-	ui.DialogFor(ws.dropPrompt, func(p *DropPromptState, panel ui.Element) {
+	ui.DialogFor(ws.dropPrompt, func(p *app.PendingFileDrop, panel ui.Element) {
 		panel.Style(s.Width(500), s.MaxWidth(620), s.Padding(20)).Label(ws.w.tr("drop.title"))
 		ui.Column().Style(s.Gap(10)).Children(func() {
 			ui.Text(ws.w.tr("drop.title")).Style(s.FontSize(17), s.FontWeight(s.Bold))
-			ui.Text(ws.w.tf("drop.fileCount", map[string]string{"count": itoa(len(p.Files))})).Style(mutedText)
+			ui.Text(ws.w.tf("drop.fileCount", map[string]string{"count": strconv.Itoa(len(p.Files))})).Style(mutedText)
 			ui.Text(ws.w.tr("drop.destination")+": "+p.DestDir).Style(s.FontSize(12), s.SingleLine(true))
 			ui.ScrollView().Style(s.MaxHeight(180), s.Width(s.Fill), s.Padding(6), s.Radius(6), s.Background(s.Palette.Surface)).Children(func() {
 				for _, f := range p.Files {
@@ -337,26 +331,4 @@ func (ws *WorkspaceState) dispose() {
 	if ws.search != nil {
 		ws.search.cancelAll()
 	}
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
 }

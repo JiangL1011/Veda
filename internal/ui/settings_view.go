@@ -2,7 +2,6 @@ package ui
 
 import (
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -373,5 +372,3 @@ func (w *WindowState) settingsAboutPage() {
 		})
 	})
 }
-
-var _ = strings.TrimSpace

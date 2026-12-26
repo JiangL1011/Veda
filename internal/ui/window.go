@@ -28,9 +28,6 @@ type WindowState struct {
 	settingsOpen *ui.Signal[bool]
 	settingsPage *ui.Signal[int]
 
-	projectOpen *ui.Signal[bool]
-	projects    *ui.Signal[[]string]
-
 	launchQuery      *ui.Signal[string]
 	launchWorkspaces *ui.Signal[[]string]
 	launchOpen       *ui.Signal[bool]
@@ -61,8 +58,6 @@ func newWindowState(u *UI, target *model.OpenTarget, seq int) *WindowState {
 		workspace:        ui.NewSignal[*WorkspaceState](nil),
 		settingsOpen:     ui.NewSignal(false),
 		settingsPage:     ui.NewSignal(0),
-		projectOpen:      ui.NewSignal(false),
-		projects:         ui.NewSignalFunc([]string(nil), slices.Equal),
 		launchQuery:      ui.NewSignal(""),
 		launchWorkspaces: ui.NewSignalFunc([]string(nil), slices.Equal),
 		launchOpen:       ui.NewSignal(false),
@@ -97,9 +92,6 @@ func (w *WindowState) initTarget(target *model.OpenTarget) {
 	if target.Kind != "temp" && target.Path == "" {
 		return
 	}
-	if target.Kind == "directory" {
-		_, _ = w.app.RegisterWorkspace(target.Path)
-	}
 	if target.Kind != "temp" {
 		w.app.AllowTarget(target)
 	}
@@ -122,12 +114,6 @@ func (w *WindowState) setTarget(target *model.OpenTarget) {
 	}
 	if target.Kind != "temp" && target.Path == "" {
 		return
-	}
-	if target.Kind == "directory" {
-		_, _ = w.app.RegisterWorkspace(target.Path)
-	}
-	if target.Kind != "temp" {
-		w.app.AllowTarget(target)
 	}
 	apply := func() { w.initTarget(target) }
 	if w.win != nil {
@@ -155,7 +141,6 @@ func (w *WindowState) view() {
 	w.u.registerWindow(w)
 	applyVedaTheme(c)
 
-	bar := c.TitleBar()
 	root := ui.Column().Style(fillCol)
 	root.OnKey(func(ev ui.KeyEvent) bool { return w.handleKey(ev) })
 	root.OnFileDrop(func(files []string) { w.handleDroppedFiles(files, "") })
@@ -182,7 +167,6 @@ func (w *WindowState) view() {
 			})
 		})
 		w.settingsDialog()
-		w.projectDialog()
 		// 系统文件拖拽提示层。
 		ui.Show(func() bool { return w.fileDrag.Get() }, func() {
 			ui.Column().Style(
@@ -205,7 +189,6 @@ func (w *WindowState) view() {
 				})
 			})
 		})
-		_ = bar
 	})
 }
 

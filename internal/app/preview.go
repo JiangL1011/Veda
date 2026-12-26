@@ -132,7 +132,6 @@ func (a *App) PreviewURL(windowID int, workspacePath, path string) (string, erro
 	}
 	token := hex.EncodeToString(buf[:])
 	a.mu.Lock()
-	a.previewSeq++
 	session := &PreviewSession{
 		Token:     token,
 		Root:      root,
@@ -257,11 +256,6 @@ func isPreviewHTML(contentType string) bool {
 	return strings.HasPrefix(contentType, "text/html") || strings.HasPrefix(contentType, "application/xhtml+xml")
 }
 
-// withinDir 判断 full 是否仍位于 root 内，拦住 ../ 逃逸。
-func withinDir(root, full string) bool {
-	return files.IsSameOrInside(root, full)
-}
-
 // PreviewHandler 返回注册到 mygo.Protocol 的预览协议处理器。
 func (a *App) PreviewHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -282,7 +276,7 @@ func (a *App) PreviewHandler() http.Handler {
 			return
 		}
 		full := filepath.Clean(filepath.Join(session.Root, filepath.FromSlash(rel)))
-		if !withinDir(session.Root, full) {
+		if !files.IsSameOrInside(session.Root, full) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}

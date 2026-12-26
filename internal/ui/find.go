@@ -24,10 +24,9 @@ type FindState struct {
 	wholeWord     *ui.Signal[bool]
 	useRegex      *ui.Signal[bool]
 
-	matches     []model.SearchMatch
-	content     string
-	timer       *time.Timer
-	highlightOn bool
+	matches []model.SearchMatch
+	content string
+	timer   *time.Timer
 }
 
 func newFindState(d *DocState) *FindState {
@@ -52,14 +51,6 @@ func (f *FindState) start() {
 	if q := f.query.Peek(); q != "" {
 		f.compute()
 	}
-}
-
-func (f *FindState) close() {
-	f.open.Set(false)
-	f.matches = nil
-	f.count.Set(0)
-	f.err.Set("")
-	f.d.clearHighlight()
 }
 
 func (f *FindState) options() model.SearchOptions {
@@ -154,20 +145,6 @@ func (f *FindState) reveal(i int) {
 	f.d.highlightStart.Set(localStart)
 	f.d.highlightEnd.Set(localEnd)
 	f.d.spansVersion.Update(func(v int) int { return v + 1 })
-	f.highlightOn = true
-}
-
-func (f *FindState) step(delta int) {
-	count := f.count.Peek()
-	if count <= 0 {
-		return
-	}
-	next := (f.current.Peek() + delta) % count
-	if next < 0 {
-		next += count
-	}
-	f.current.Set(next)
-	f.reveal(next)
 }
 
 func (f *FindState) view() {
@@ -194,18 +171,11 @@ func (f *FindState) view() {
 		ui.Row().Style(
 			sFillRowTight(), s.Padding(2, 10), s.Gap(6), s.Align(s.Center), s.Background(s.Palette.Surface),
 		).Children(func() {
-			f.modeToggle("Aa", f.caseSensitive, "search.matchCase")
-			f.modeToggle("ab", f.wholeWord, "search.wholeWord")
-			f.modeToggle(".*", f.useRegex, "search.regex")
+			searchModeButton(f.d.w, "Aa", f.caseSensitive, "search.matchCase", f.schedule)
+			searchModeButton(f.d.w, "ab", f.wholeWord, "search.wholeWord", f.schedule)
+			searchModeButton(f.d.w, ".*", f.useRegex, "search.regex", f.schedule)
 			ui.Text(func() string { return f.err.Get() }).Style(sFontSizeDanger())
 		})
-	})
-}
-
-func (f *FindState) modeToggle(label string, sig *ui.Signal[bool], tipKey string) {
-	ui.Button(label).Tooltip(f.d.w.tr(tipKey)).Style(toolBtn, sDynamicChecked(sig)).OnClick(func() {
-		sig.Set(!sig.Peek())
-		f.schedule()
 	})
 }
 

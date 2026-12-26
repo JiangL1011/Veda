@@ -275,7 +275,7 @@ func (t *TreeState) refreshLoadedDir(dir string) {
 	if dir != t.root && !t.loaded[dir] {
 		return
 	}
-	t.refreshDir(dir)
+	t.loadDir(dir)
 }
 
 func rewritePathPrefix(from, to, p string) (string, bool) {

@@ -3,19 +3,13 @@ package ui
 import (
 	"bytes"
 	"errors"
-	"net/http"
-	"net/url"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/netimage"
 	"github.com/egoist/mygo/ui/richtext"
 
 	"veda/internal/files"
@@ -77,7 +71,6 @@ type DocState struct {
 	loadErr    *ui.Signal[string]
 	meta       *model.FileMeta
 	kind       string // "markdown" | "text" | "html" | "media" | "unsupported"
-	plain      bool
 	isHTML     bool
 	mediaData  []byte
 	mediaErr   string
@@ -99,14 +92,12 @@ type DocState struct {
 	closed    bool
 
 	// HTML 预览状态。
-	previewMode      *ui.Signal[bool]
-	previewState     *ui.Signal[int]
-	previewErr       *ui.Signal[string]
-	webView          *ui.Signal[ui.NativeWebView]
-	previewToken     string
-	webViewDestroy   func()
-	previewView      ui.NativeWebView
-	webViewDestroyed bool
+	previewMode    *ui.Signal[bool]
+	previewState   *ui.Signal[int]
+	previewErr     *ui.Signal[string]
+	webView        *ui.Signal[ui.NativeWebView]
+	previewToken   string
+	webViewDestroy func()
 
 	// 查找与高亮。
 	find           *FindState
@@ -177,7 +168,6 @@ type docLoadResult struct {
 	missing   bool
 	err       string
 	kind      string
-	plain     bool
 	content   string
 	crlf      bool
 	mediaData []byte
@@ -218,7 +208,6 @@ func (d *DocState) workspacePath() string {
 func (d *DocState) initTemp() {
 	d.tempDoc = true
 	d.kind = "markdown"
-	d.plain = false
 	d.isHTML = false
 	d.crlf = false
 	d.localAssets = nil
@@ -273,7 +262,7 @@ func (d *DocState) readDoc(path string) docLoadResult {
 	if meta == nil || !meta.Exists {
 		return docLoadResult{missing: true}
 	}
-	res := docLoadResult{meta: meta, kind: classifyDoc(meta), plain: true}
+	res := docLoadResult{meta: meta, kind: classifyDoc(meta)}
 	switch res.kind {
 	case "markdown", "text", "html":
 		tf, err := d.app.ReadText(path)
@@ -283,7 +272,6 @@ func (d *DocState) readDoc(path string) docLoadResult {
 		}
 		res.content = tf.Content
 		res.crlf = strings.Contains(res.content, "\r\n")
-		res.plain = res.kind != "markdown"
 	case "media":
 		data, _, err := d.app.ReadMedia(path)
 		if err != nil {
@@ -362,7 +350,6 @@ func (d *DocState) applyExternalLoad(res docLoadResult, force bool) {
 		d.meta = res.meta
 		changed := wasMissing || d.kind != res.kind || d.mediaErr != res.mediaErr || !bytes.Equal(d.mediaData, res.mediaData)
 		d.kind = res.kind
-		d.plain = res.plain
 		d.isHTML = false
 		d.writable.Set(res.meta.Writable)
 		if !changed {
@@ -381,7 +368,6 @@ func (d *DocState) applyExternalLoad(res docLoadResult, force bool) {
 		d.meta = res.meta
 		if wasMissing || d.kind != res.kind {
 			d.kind = res.kind
-			d.plain = res.plain
 			d.isHTML = false
 			d.writable.Set(res.meta.Writable)
 			d.generation.Update(func(v int) int { return v + 1 })
@@ -412,7 +398,6 @@ func (d *DocState) applyExternalLoad(res docLoadResult, force bool) {
 	d.destroyPreview()
 	d.meta = res.meta
 	d.kind = res.kind
-	d.plain = res.plain
 	d.isHTML = res.kind == "html"
 	d.crlf = res.crlf
 	d.mediaData = nil
@@ -477,7 +462,6 @@ func (d *DocState) applyLoad(res docLoadResult) {
 	}
 	d.meta = res.meta
 	d.kind = res.kind
-	d.plain = res.plain
 	d.isHTML = res.kind == "html"
 	d.crlf = res.crlf
 	d.mediaData = res.mediaData
@@ -514,176 +498,6 @@ func (d *DocState) applyLoad(res docLoadResult) {
 
 // hydrateMarkdown 给解析出的图片附件加载本地图片、读取尺寸/对齐元数据，
 // 并保留原始 URL（含 query/hash）用于保存。
-func (d *DocState) hydrateMarkdown(text richtext.Text) richtext.Text {
-	d.localAssets = map[string]struct{}{}
-	wsPath := d.workspacePath()
-	fromDir := filepath.Dir(d.path)
-	type alignFix struct {
-		start int
-		align richtext.Alignment
-	}
-	var fixes []alignFix
-	for start, par := range text.Paragraphs() {
-		parLen := 0
-		singleAttachment := false
-		var onlyAttachment *richtext.Attachment
-		for _, run := range par.Runs {
-			parLen += utf8.RuneCountInString(run.Text)
-			if at := run.Attributes.Attachment; at != nil {
-				if len(par.Runs) == 1 && run.Text == string(richtext.ObjectReplacement) {
-					singleAttachment = true
-					onlyAttachment = at
-				}
-				d.hydrateAttachment(at, wsPath, fromDir)
-			}
-		}
-		if singleAttachment && onlyAttachment != nil {
-			align, _, _ := imageMeta(onlyAttachment.URL)
-			if align != "" {
-				var a richtext.Alignment
-				switch align {
-				case "center":
-					a = richtext.AlignCenter
-				case "right":
-					a = richtext.AlignEnd
-				default:
-					a = richtext.AlignStart
-				}
-				fixes = append(fixes, alignFix{start: start, align: a})
-			}
-		}
-		_ = parLen
-	}
-	out := text
-	// 逐个段落应用对齐（使用 Paragraphs 返回的 start 与 rune 长度重新计算）。
-	if len(fixes) > 0 {
-		idx := 0
-		for start, par := range out.Paragraphs() {
-			if idx < len(fixes) && fixes[idx].start == start {
-				end := start
-				for _, run := range par.Runs {
-					end += utf8.RuneCountInString(run.Text)
-				}
-				out = out.FormatParagraphs(start, end, func(ps *richtext.ParagraphStyle) {
-					ps.Align = fixes[idx].align
-				})
-				idx++
-			}
-			if idx >= len(fixes) {
-				break
-			}
-		}
-	}
-	return out
-}
-
-// imageMeta 解析图片 URL 中的 width/with/height/align 元数据。
-func imageMeta(rawURL string) (align string, width, height float32) {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return "", 0, 0
-	}
-	q := u.Query()
-	align = strings.ToLower(strings.TrimSpace(q.Get("align")))
-	width = parseDimension(q.Get("width"))
-	if width == 0 {
-		width = parseDimension(q.Get("with"))
-	}
-	height = parseDimension(q.Get("height"))
-	return align, width, height
-}
-
-func parseDimension(v string) float32 {
-	v = strings.ToLower(strings.TrimSpace(v))
-	v = strings.TrimSuffix(v, "px")
-	if v == "" {
-		return 0
-	}
-	n, err := strconv.ParseFloat(v, 64)
-	if err != nil || n < 0 {
-		return 0
-	}
-	return float32(n)
-}
-
-func (d *DocState) hydrateAttachment(at *richtext.Attachment, wsPath, fromDir string) {
-	if at == nil {
-		return
-	}
-	rawURL := at.URL
-	align, width, height := imageMeta(rawURL)
-	_ = align
-	if width > 0 {
-		at.Width = width
-	}
-	if height > 0 {
-		at.Height = height
-	}
-	if strings.HasPrefix(rawURL, "http://") || strings.HasPrefix(rawURL, "https://") {
-		if at.Width == 0 {
-			at.Width = 360
-		}
-		if at.Height == 0 {
-			at.Height = 220
-		}
-		d.setAttachmentPlaceholder(at, rawURL)
-		at.Element = remoteImageElement(rawURL, at.Height)
-		return
-	}
-	if at.Image != nil {
-		return
-	}
-	if rawURL == "" {
-		return
-	}
-	clean := stripImageMeta(rawURL)
-	resolved, err := d.app.ResolveImagePath(wsPath, fromDir, clean)
-	if err != nil {
-		d.setAttachmentPlaceholder(at, rawURL)
-		return
-	}
-	if d.localAssets != nil {
-		d.localAssets[filepath.Clean(resolved)] = struct{}{}
-	}
-	info, err := os.Stat(resolved)
-	if err != nil || info.IsDir() || info.Size() > 64<<20 {
-		d.setAttachmentPlaceholder(at, rawURL)
-		return
-	}
-	data, err := os.ReadFile(resolved)
-	if err != nil {
-		d.setAttachmentPlaceholder(at, rawURL)
-		return
-	}
-	src, err := ui.DecodeImage(data)
-	if err != nil || src == nil {
-		d.setAttachmentPlaceholder(at, rawURL)
-		return
-	}
-	at.Image = src
-	if at.Name == "" {
-		at.Name = filepath.Base(resolved)
-	}
-}
-
-func stripImageMeta(raw string) string {
-	if i := strings.IndexAny(raw, "?#"); i >= 0 {
-		return raw[:i]
-	}
-	return raw
-}
-
-func (d *DocState) setAttachmentPlaceholder(at *richtext.Attachment, label string) {
-	at.Draw = func(p *ui.Painter, r ui.Rect) {
-		p.Fill(r, s.Palette.SurfaceHover, 6)
-		if label == "" {
-			return
-		}
-		layout := p.ShapeText(label, s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted)), max(r.W-16, 20))
-		p.Text(layout, r.X+8, r.Y+8, s.Palette.TextMuted)
-	}
-}
-
 func (d *DocState) revealPendingMatch() {
 	if d.pendingReveal == nil || d.doc == nil {
 		return
@@ -971,10 +785,8 @@ func (d *DocState) destroyPreview() {
 		d.app.ReleasePreview(d.previewToken)
 		d.previewToken = ""
 	}
-	d.previewView = nil
 	d.webView.Set(nil)
 	d.previewState.Set(previewNone)
-	d.webViewDestroyed = true
 }
 
 func (d *DocState) dispose() {
@@ -992,552 +804,3 @@ func (d *DocState) dispose() {
 	d.destroyPreview()
 	d.stopExternalWatch()
 }
-
-func (d *DocState) view(hasSidebar bool) {
-	ui.Column().Style(fillCol, s.Position(s.Relative)).Children(func() {
-		d.headingOpenHandle(hasSidebar)
-		d.find.view()
-		d.header(hasSidebar)
-		ui.Box().Style(dividerH)
-		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Position(s.Relative)).Children(func() {
-			ui.Show(func() bool { return !d.loaded.Get() }, func() {
-				ui.Column().Style(centerCol).Children(func() {
-					ui.Text(d.w.tr("editor.loading")).Style(mutedText)
-				})
-			}, func() {
-				ui.Show(func() bool { return d.missing.Get() }, func() {
-					ui.Column().Style(centerCol).Children(func() {
-						ui.Text(d.w.tr("editor.missing")).Style(mutedText)
-					})
-				}, func() {
-					ui.Show(func() bool { return d.loadErr.Get() != "" }, func() {
-						ui.Column().Style(centerCol, s.Padding(24)).Children(func() {
-							ui.Text(func() string { return d.loadErr.Get() }).Style(s.TextColor(s.Palette.Danger))
-						})
-					}, func() {
-						d.body(hasSidebar)
-					})
-				})
-			})
-		})
-	})
-	d.linkDialog()
-	d.remoteImageDialog()
-}
-
-func (d *DocState) header(hasSidebar bool) {
-	ui.Row().Style(
-		s.Width(s.Fill), s.Height(40), s.NoShrink(true), s.Padding(0, 12),
-		s.Gap(8), s.Align(s.Center), s.Background(s.Palette.Background),
-	).Children(func() {
-		ui.Text(d.title).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MaxWidth(320))
-		ui.Text(func() string {
-			switch d.status.Get() {
-			case docStatusSaving:
-				return d.w.tr("editor.saving")
-			case docStatusSaved:
-				return d.w.tr("editor.saved")
-			case docStatusError:
-				if msg := d.saveErr.Get(); msg != "" {
-					return d.w.tr("editor.savedFailed") + ": " + msg
-				}
-				return d.w.tr("editor.savedFailed")
-			}
-			return ""
-		}).Style(s.Dynamic(func() s.Attr {
-			if d.status.Get() == docStatusError {
-				return s.Of(mutedText, s.TextColor(s.Palette.Danger))
-			}
-			return mutedText
-		}))
-		ui.Spacer()
-		ui.Show(func() bool {
-			if !d.loaded.Get() || (d.kind != "markdown" && d.kind != "text" && d.kind != "html") {
-				return false
-			}
-			// 预览模式或只读模式下不显示保存按钮。
-			if !d.writable.Get() || !d.editing.Get() {
-				return false
-			}
-			return !(d.isHTML && d.previewMode.Get())
-		}, func() {
-			saveLabel := d.w.tr("menu.save")
-			iconButton("device-floppy", saveLabel, saveLabel, iconBtn).OnClick(func() {
-				_ = d.SaveNow()
-			})
-		})
-		ui.Show(func() bool { return d.isHTML && d.loaded.Get() && !d.editing.Get() }, func() {
-			ui.Button("").Label(func() string {
-				if d.previewMode.Get() {
-					return d.w.tr("editor.previewSource")
-				}
-				return d.w.tr("editor.previewHtml")
-			}).Tooltip(func() string {
-				if d.previewMode.Get() {
-					return d.w.tr("editor.previewSource")
-				}
-				return d.w.tr("editor.previewHtml")
-			}).Style(iconBtn).OnClick(func() {
-				d.previewMode.Set(!d.previewMode.Peek())
-			}).Children(func() {
-				ui.Icon(func() *ui.SVG {
-					if d.previewMode.Get() {
-						return svgIcon("code")
-					}
-					return svgIcon("eye")
-				}).Style(s.Width(16), s.Height(16), s.NoShrink(true))
-			})
-		})
-		ui.Button("").Label(func() string {
-			if d.editing.Get() {
-				return d.w.tr("editor.lockOn")
-			}
-			return d.w.tr("editor.lockOff")
-		}).Tooltip(func() string {
-			if d.editing.Get() {
-				return d.w.tr("editor.lockOn")
-			}
-			return d.w.tr("editor.lockOff")
-		}).Disabled(func() bool { return !d.writable.Get() }).Style(iconBtn).OnClick(func() {
-			d.setEditing(!d.editing.Peek())
-		}).Children(func() {
-			ui.Icon(func() *ui.SVG {
-				if d.editing.Get() {
-					return svgIcon("lock-open")
-				}
-				return svgIcon("lock")
-			}).Style(s.Width(16), s.Height(16), s.NoShrink(true))
-		})
-		if !hasSidebar {
-			d.w.settingsButton()
-			d.w.updateButton()
-		}
-	})
-}
-
-type docBodyKey struct {
-	gen     int
-	editing bool
-	preview bool
-	kind    string
-}
-
-// headingOpenHandle 在大纲面板收起时显示在文档区左边缘中间的细长把手，
-// 工作区窗口中贴在侧边栏与文档区交界处，非工作区窗口中位于窗口最左侧。
-func (d *DocState) headingOpenHandle(hasSidebar bool) {
-	ui.Show(func() bool {
-		return d.loaded.Get() && d.kind == "markdown" && !d.headingOpen.Get()
-	}, func() {
-		label := d.w.tr("headingPanel.open")
-		btn := ui.Button("").Label(label).Tooltip(label).Style(
-			s.Width(16), s.Height(48), s.Padding(0), s.Radius(8), s.NoShrink(true),
-			s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-			s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer),
-			s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(0, 0, 0, 0.12)}),
-			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
-			s.Pressed(s.Background(s.Palette.SurfacePressed)),
-			ui.Animate(headingHandleTransition),
-			s.Enter(s.Opacity(0), s.X(-6)), s.Exit(s.Opacity(0), s.X(-6)),
-		)
-		if hasSidebar {
-			btn.Style(s.Attach(s.AnchorLeft, s.AnchorCenter))
-		} else {
-			btn.Style(s.Attach(s.AnchorLeft, s.AnchorLeft))
-		}
-		btn.OnClick(func() { d.headingOpen.Set(true) })
-		btn.Children(func() {
-			ui.Icon(svgIcon("chevron-right")).Style(s.Width(13), s.Height(13), s.NoShrink(true))
-		})
-	})
-}
-
-func (d *DocState) body(hasSidebar bool) {
-	ui.DynamicOn(func() docBodyKey {
-		return docBodyKey{
-			gen:     d.generation.Get(),
-			editing: d.editing.Get(),
-			preview: d.isHTML && !d.editing.Get() && d.previewMode.Get(),
-			kind:    d.kind,
-		}
-	}, func(key docBodyKey) {
-		switch key.kind {
-		case "media":
-			d.mediaView()
-		case "markdown", "text", "html":
-			if key.preview {
-				d.htmlPreviewView()
-				return
-			}
-			d.editorArea(key.editing, hasSidebar)
-		default:
-			ui.Column().Style(centerCol).Children(func() {
-				ui.Text(d.w.tr("editor.unsupported")).Style(mutedText)
-			})
-		}
-	})
-}
-
-func (d *DocState) editorArea(editing bool, hasSidebar bool) {
-	if d.kind != "markdown" {
-		ui.Column().Style(fillCol, s.Align(s.Center)).Children(func() {
-			d.editorContent(editing)
-		})
-		return
-	}
-	// 拖动调整大纲面板宽度。
-	var dragging bool
-	var startX, startW float32
-	ui.Row().Style(fillRow).Children(func() {
-		// 大纲面板与拖动条放在同一个裁剪容器里，收起时宽度动画到 0。
-		// 拖动过程中关掉过渡，避免指针移动被动画追赶。
-		ui.Row().Style(fillRow, s.NoShrink(true), s.Overflow(s.Clip),
-			s.Dynamic(func() s.Attr {
-				w := float32(0)
-				if d.headingOpen.Get() {
-					w = d.headingWidth.Get() + headingResizeHandleWidth
-				}
-				if dragging {
-					return s.Of(s.Width(s.Px(w)), ui.Animate(nil))
-				}
-				return s.Of(s.Width(s.Px(w)), ui.Animate(headingPanelTransition))
-			}),
-		).AccessHidden(func() bool { return !d.headingOpen.Get() }).IgnoreInput(func() bool { return !d.headingOpen.Get() }).Children(func() {
-			d.headingPanelView()
-			ui.Box().Style(
-				s.Width(headingResizeHandleWidth), s.Height(s.Fill), s.NoShrink(true), s.Cursor(s.CursorResizeEW),
-				s.Hover(s.Background(s.Palette.Accent.Alpha(0.25))),
-			).OnPointer(func(ev ui.PointerEvent) {
-				switch ev.Kind {
-				case ui.PointerPress:
-					if ev.Button == 0 {
-						dragging = true
-						startX = ev.Window.X
-						startW = d.headingWidth.Peek()
-					}
-				case ui.PointerMove:
-					if !dragging {
-						return
-					}
-					next := startW + ev.Window.X - startX
-					if next < 160 {
-						next = 160
-					}
-					if next > 560 {
-						next = 560
-					}
-					d.headingWidth.Set(next)
-				case ui.PointerRelease, ui.PointerCancel:
-					dragging = false
-				}
-			})
-		})
-		ui.Column().Style(fillCol, s.Grow(1), s.MinWidth(0), s.Align(s.Center)).Children(func() {
-			d.editorContent(editing)
-		})
-	})
-}
-
-func (d *DocState) editorWidthAttr() s.Attr {
-	amount, percent := storeParseEditorWidth(d.w.settings().Markdown.EditorWidth)
-	if percent {
-		return s.Width(s.Percent(float32(amount)))
-	}
-	return s.Width(s.Px(float32(amount)))
-}
-
-func (d *DocState) editorContent(editing bool) {
-	if d.kind == "markdown" {
-		d.markdownToolbar(editing)
-	}
-	styleWidth := s.Dynamic(func() s.Attr {
-		return s.Of(d.editorWidthAttr(), s.MaxWidth(s.Fill), s.Height(s.Fill), s.AlignSelf(s.Center))
-	})
-	if d.kind == "markdown" {
-		d.markdownEditor(editing, styleWidth)
-	} else {
-		d.textEditor(editing, styleWidth, d.kind == "html")
-	}
-}
-
-func (d *DocState) headingPanelView() {
-	headings := ui.NewMemoFunc(func() []headingItem {
-		if d.doc == nil {
-			return nil
-		}
-		ver := d.doc.Version()
-		_ = ver
-		var out []headingItem
-		ord := 0
-		for _, par := range d.doc.Text().Paragraphs() {
-			idx := ord
-			ord++
-			if par.Style.Heading <= 0 {
-				continue
-			}
-			var sb strings.Builder
-			for _, run := range par.Runs {
-				sb.WriteString(run.Text)
-			}
-			text := strings.TrimSpace(sb.String())
-			if text == "" {
-				text = d.w.tr("headingPanel.empty")
-			}
-			out = append(out, headingItem{Index: idx, Level: par.Style.Heading, Text: text})
-		}
-		return out
-	}, headingsEqual)
-	ui.Column().Style(
-		s.Height(s.Fill), s.Background(s.Palette.Surface),
-		s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.Border),
-		s.Dynamic(func() s.Attr { return s.Width(s.Px(d.headingWidth.Get())) }),
-		s.MinWidth(0), s.NoShrink(true),
-	).Children(func() {
-		ui.Row().Style(s.Padding(8, 10), s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Text(d.w.tr("headingPanel.title")).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.Grow(1))
-			closeLabel := d.w.tr("headingPanel.close")
-			iconButtonSized("x", closeLabel, closeLabel, 14, iconBtn, s.Padding(1, 4)).OnClick(func() {
-				d.headingOpen.Set(false)
-			})
-		})
-		ui.Box().Style(dividerH)
-		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			ui.Show(func() bool { return len(headings.Get()) == 0 }, func() {
-				ui.Text(d.w.tr("headingPanel.empty")).Style(mutedText, s.Padding(10, 12))
-			}, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 4), s.Gap(1)).Children(func() {
-					ui.For(headings, func(h headingItem) int { return h.Index }, func(h headingItem) {
-						ui.Text(h.Text).Style(
-							s.Radius(5), s.FontSize(13),
-							s.SingleLine(true), s.Cursor(s.CursorPointer), s.MaxWidth(s.Fill),
-							s.Padding(4, 6, 4, 8+float32(min(h.Level-1, 3))*10),
-							s.Hover(s.Background(s.Palette.SurfaceHover)),
-						).OnClick(func() {
-							if d.doc != nil {
-								d.doc.ScrollToParagraph(h.Index, s.Start)
-							}
-						})
-					})
-				})
-			})
-		})
-	})
-}
-
-type headingItem struct {
-	Index int
-	Level int
-	Text  string
-}
-
-func headingEqual(a, b headingItem) bool {
-	return a.Index == b.Index && a.Level == b.Level && a.Text == b.Text
-}
-
-func headingsEqual(a, b []headingItem) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func (d *DocState) openLinkDialog() {
-	url := ""
-	if d.doc != nil {
-		url = d.doc.Formatting().Link
-	}
-	d.linkURL.Set(url)
-	d.linkOpen.Set(true)
-}
-
-func (d *DocState) linkDialog() {
-	ui.Dialog(d.linkOpen, func(panel ui.Element) {
-		panel.Style(s.Width(420), s.Padding(18)).Label(d.w.tr("editor.linkTitle"))
-		ui.Column().Style(s.Gap(10)).Children(func() {
-			ui.Text(d.w.tr("editor.linkTitle")).Style(s.FontSize(13), s.FontWeight(s.Medium))
-			ui.TextInput(d.linkURL).Placeholder("https://").Label(d.w.tr("editor.linkTitle")).AutoFocus()
-			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
-				ui.Show(func() bool { return d.doc != nil && d.doc.Formatting().Link != "" }, func() {
-					ui.Button(d.w.tr("editor.linkRemove")).OnClick(func() {
-						if d.doc != nil {
-							d.doc.SetLink("")
-							d.markDirty()
-						}
-						d.linkOpen.Set(false)
-					})
-				})
-				ui.Button(d.w.tr("drop.cancel")).OnClick(func() { d.linkOpen.Set(false) })
-				ui.PrimaryButton(d.w.tr("editor.linkConfirm")).OnClick(func() {
-					if d.doc != nil {
-						d.doc.SetLink(strings.TrimSpace(d.linkURL.Peek()))
-						d.markDirty()
-					}
-					d.linkOpen.Set(false)
-				})
-			})
-		})
-	})
-}
-
-func (d *DocState) remoteImageDialog() {
-	ui.Dialog(d.remoteOpen, func(panel ui.Element) {
-		panel.Style(s.Width(440), s.Padding(18)).Label(d.w.tr("editor.importRemoteImage"))
-		ui.Column().Style(s.Gap(10)).Children(func() {
-			ui.Text(d.w.tr("editor.remoteImagePrompt")).Style(s.FontSize(13), s.FontWeight(s.Medium))
-			ui.TextInput(d.remoteURL).Placeholder("https://").Label(d.w.tr("editor.remoteImageUrl")).AutoFocus()
-			ui.Show(func() bool { return d.remoteErr.Get() != "" }, func() {
-				ui.Text(func() string { return d.remoteErr.Get() }).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
-			})
-			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
-				ui.Button(d.w.tr("remoteImageCancel")).OnClick(func() { d.remoteOpen.Set(false) })
-				ui.PrimaryButton(d.w.tr("remoteImageConfirm")).OnClick(func() {
-					raw := strings.TrimSpace(d.remoteURL.Peek())
-					if !isRemoteImageURL(raw) {
-						d.remoteErr.Set(d.w.tr("editor.remoteImageInvalid"))
-						return
-					}
-					d.remoteErr.Set("")
-					d.remoteOpen.Set(false)
-					d.insertRemoteImage(raw)
-				})
-			})
-		})
-	})
-}
-
-func (d *DocState) openLink(raw string) {
-	target := strings.TrimSpace(raw)
-	if target == "" || strings.HasPrefix(target, "#") {
-		return
-	}
-	if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") || strings.HasPrefix(target, "mailto:") {
-		_ = d.app.OpenURL(target)
-		return
-	}
-	// 工作区内的相对链接：尝试打开对应文本文件。
-	ws := d.w.workspace.Peek()
-	if ws != nil && ws.target.Kind == "directory" {
-		candidate := filepath.Clean(filepath.Join(filepath.Dir(d.path), filepath.FromSlash(stripImageMeta(target))))
-		if files.IsSameOrInside(ws.target.Path, candidate) {
-			if meta, err := d.app.Stat(candidate); err == nil && meta.Exists && !meta.IsDir {
-				ws.tabs.openFile(candidate)
-				return
-			}
-		}
-	}
-	_ = d.app.OpenURL(target)
-}
-
-// local helpers to avoid importing store/ui style names in many files.
-func storeParseEditorWidth(v string) (float64, bool) {
-	// 与 store.ParseEditorWidth 保持一致；这里用简单解析避免额外依赖循环。
-	trimmed := strings.TrimSpace(strings.ToLower(v))
-	percent := strings.HasSuffix(trimmed, "%")
-	trimmed = strings.TrimSuffix(strings.TrimSuffix(trimmed, "%"), "px")
-	n, err := strconv.ParseFloat(strings.TrimSpace(trimmed), 64)
-	if err != nil {
-		return 750, false
-	}
-	if percent {
-		if n < 10 {
-			n = 10
-		}
-		if n > 100 {
-			n = 100
-		}
-		return n, true
-	}
-	if n < 200 {
-		n = 200
-	}
-	if n > 10000 {
-		n = 10000
-	}
-	return n, false
-}
-
-func isRemoteImageURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
-}
-
-func remoteImageElement(rawURL string, height float32) func(float32) ui.Element {
-	return func(width float32) ui.Element {
-		h := height
-		if h < 80 {
-			h = 220
-		}
-		return netimage.Image(rawURL, netimage.Options{MaxSide: 1600}).Style(
-			s.Width(s.Px(width)), s.Height(s.Px(h)), s.Radius(6), s.Overflow(s.Clip),
-		)
-	}
-}
-
-func (d *DocState) insertRemoteImage(raw string) {
-	if d.doc == nil {
-		return
-	}
-	at := &richtext.Attachment{Name: filepath.Base(strings.SplitN(raw, "?", 2)[0]), URL: raw, Width: 360, Height: 220}
-	d.setAttachmentPlaceholder(at, raw)
-	at.Element = remoteImageElement(raw, at.Height)
-	d.doc.InsertAttachment(at)
-	d.markDirty()
-}
-
-func (d *DocState) insertLocalImage(name string, data []byte) {
-	if d.doc == nil || len(data) == 0 {
-		return
-	}
-	wsPath := d.workspacePath()
-	runAsync(d.w, func() *struct {
-		asset *model.ImportedAsset
-		img   ui.ImageSource
-		err   error
-	} {
-		asset, err := d.app.SaveAsset(wsPath, d.path, name, http.DetectContentType(data), data)
-		if err != nil {
-			return &struct {
-				asset *model.ImportedAsset
-				img   ui.ImageSource
-				err   error
-			}{err: err}
-		}
-		img, derr := ui.DecodeImage(data)
-		return &struct {
-			asset *model.ImportedAsset
-			img   ui.ImageSource
-			err   error
-		}{asset: asset, img: img, err: derr}
-	}, func(res *struct {
-		asset *model.ImportedAsset
-		img   ui.ImageSource
-		err   error
-	}) {
-		if d.closed || d.doc == nil {
-			return
-		}
-		if res.err != nil || res.asset == nil {
-			if res.err != nil {
-				d.saveErr.Set(res.err.Error())
-				d.status.Set(docStatusError)
-			}
-			return
-		}
-		if d.localAssets == nil {
-			d.localAssets = map[string]struct{}{}
-		}
-		d.localAssets[filepath.Clean(res.asset.Path)] = struct{}{}
-		at := &richtext.Attachment{Name: res.asset.Name, URL: res.asset.MarkdownPath, Image: res.img}
-		d.doc.InsertAttachment(at)
-		d.markDirty()
-	})
-}
-
-var _ = mygo.App

@@ -1,17 +1,19 @@
 package ui
 
 import (
+	"runtime"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 )
 
-func (d *DocState) textEditor(editing bool, styleWidth s.Attr, isHTML bool) {
+func (d *DocState) textEditor(editing bool, styleWidth s.Attr) {
 	if d.doc == nil {
 		return
 	}
 	font := "Menlo"
-	if goos == "windows" {
+	if runtime.GOOS == "windows" {
 		font = "Consolas"
 	}
 	opts := richtext.EditorOptions{

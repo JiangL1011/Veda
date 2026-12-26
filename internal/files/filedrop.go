@@ -22,26 +22,9 @@ type ImportResult struct {
 // uniqueChildPathParen 为 parent 下的 name 生成一个不重名的路径：重名时在主干后
 // 追加 (1)、(2)……后缀原样保留，所以 "note.md" 会变成 "note(1).md"。
 func uniqueChildPathParen(parent, name string) (string, string, error) {
-	ext := filepath.Ext(name)
-	base := strings.TrimSuffix(name, ext)
-	if base == "" {
-		// 形如 ".env" 的名字整体就是文件名，没有可用的主干。
-		base, ext = name, ""
-	}
-	for i := 0; i < 1000; i++ {
-		next := name
-		if i > 0 {
-			next = fmt.Sprintf("%s(%d)%s", base, i, ext)
-		}
-		full := filepath.Join(parent, next)
-		if _, err := os.Stat(full); err != nil {
-			if os.IsNotExist(err) {
-				return full, next, nil
-			}
-			return "", "", err
-		}
-	}
-	return "", "", errors.New("无法生成唯一名称")
+	return uniqueChildPathWith(parent, name, func(base string, n int, ext string) string {
+		return fmt.Sprintf("%s(%d)%s", base, n, ext)
+	})
 }
 
 // ImportPathsInto 依次把 paths 复制（move 为 false）或移动到 destDir。

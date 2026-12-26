@@ -57,9 +57,6 @@ func New(a *app.App) *UI {
 	return u
 }
 
-// Settings 返回共享设置信号（只读）。
-func (u *UI) Settings() *ui.Signal[model.AppSettings] { return u.settings }
-
 // SaveSettings 保存全局设置并立即更新所有读取设置的地方。
 func (u *UI) SaveSettings(settings model.AppSettings) error {
 	saved, err := u.App.SaveSettings(settings)
@@ -179,23 +176,6 @@ func (u *UI) windowFor(win *mygo.Window) *WindowState {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.byWin[win]
-}
-
-func (u *UI) currentWindow() *mygo.Window {
-	// MyGo 没有稳定的跨平台 CurrentWindow 公开 API，这里遍历已注册窗口，
-	// 使用最近创建的窗口作为后备。
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	var latest *WindowState
-	for _, ws := range u.byWin {
-		if latest == nil || ws.seq > latest.seq {
-			latest = ws
-		}
-	}
-	if latest == nil {
-		return nil
-	}
-	return latest.win
 }
 
 func (u *UI) handlePreviewKey(session *app.PreviewSession, ev app.PreviewKeyEvent) {
@@ -350,16 +330,6 @@ func (u *UI) OpenNewWindow(parent *mygo.Window) *mygo.Window {
 	return u.newWindow(nil, parent)
 }
 
-func (u *UI) pickCurrentFile() (*model.OpenTarget, error) {
-	parent := u.currentWindow()
-	return u.pickFile(parent)
-}
-
-func (u *UI) pickCurrentFolder() (*model.OpenTarget, error) {
-	parent := u.currentWindow()
-	return u.pickFolder(parent)
-}
-
 func defaultPickFile(parent *mygo.Window) (*model.OpenTarget, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent:  parent,
@@ -414,9 +384,6 @@ func (u *UI) OpenTargetNewWindow(target *model.OpenTarget, parent *mygo.Window) 
 	if target == nil {
 		return nil
 	}
-	if target.Kind == "directory" {
-		_, _ = u.App.RegisterWorkspace(target.Path)
-	}
 	return u.App.OpenTarget(target, parent)
 }
 
@@ -424,18 +391,3 @@ func (u *UI) OpenTargetNewWindow(target *model.OpenTarget, parent *mygo.Window) 
 func (u *UI) SetupMenu() {
 	mygo.App.SetMenu(NewAppMenu(u))
 }
-
-// FolderName 返回路径最后一段。
-func FolderName(path string) string {
-	trimmed := strings.TrimRight(path, `/\`)
-	if trimmed == "" {
-		return path
-	}
-	if i := strings.LastIndexAny(trimmed, `/\`); i >= 0 {
-		return trimmed[i+1:]
-	}
-	return trimmed
-}
-
-// FileName 返回路径最后一段。
-func FileName(path string) string { return FolderName(path) }

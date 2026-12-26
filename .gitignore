@@ -3,3 +3,4 @@ bin
 dist
 .mygo
 .DS_Store
+.task

@@ -35,16 +35,6 @@ func svgIcon(name string) *ui.SVG {
 	return svg
 }
 
-// iconSized 返回按 size（DIP）绘制的图标元素，颜色继承当前文字颜色。
-func iconSized(name string, size float32) ui.Element {
-	return ui.Icon(svgIcon(name)).Style(s.Width(size), s.Height(size), s.NoShrink(true))
-}
-
-// icon 返回 16 DIP 的图标元素，颜色继承当前文字颜色。
-func icon(name string) ui.Element {
-	return iconSized(name, 16)
-}
-
 // iconButton 创建 16 DIP 图标的纯图标按钮；label 供辅助技术识别，tip 是悬停提示。
 func iconButton(name, label, tip string, styles ...s.Attr) ui.Element {
 	return iconButtonSized(name, label, tip, 16, styles...)

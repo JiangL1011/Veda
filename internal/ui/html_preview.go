@@ -74,9 +74,7 @@ func (d *DocState) ensurePreview() {
 		return
 	}
 	d.previewToken = token
-	d.previewView = view
 	d.webViewDestroy = destroy
-	d.webViewDestroyed = false
 	d.webView.Set(view)
 	d.previewState.Set(previewLive)
 }

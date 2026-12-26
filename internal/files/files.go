@@ -259,7 +259,9 @@ func SanitizeChildName(name string) (string, error) {
 	return name, nil
 }
 
-func uniqueChildPath(parent, name string) (string, string, error) {
+// uniqueChildPathWith 按 suffix 生成不重名路径；suffix 接收主干、序号与后缀，
+// 序号只在首次冲突后从 1 开始递增。
+func uniqueChildPathWith(parent, name string, suffix func(base string, n int, ext string) string) (string, string, error) {
 	ext := filepath.Ext(name)
 	base := strings.TrimSuffix(name, ext)
 	if base == "" {
@@ -269,7 +271,7 @@ func uniqueChildPath(parent, name string) (string, string, error) {
 	for i := 0; i < 1000; i++ {
 		next := name
 		if i > 0 {
-			next = fmt.Sprintf("%s %d%s", base, i+1, ext)
+			next = suffix(base, i, ext)
 		}
 		full := filepath.Join(parent, next)
 		if _, err := os.Stat(full); err != nil {
@@ -280,6 +282,12 @@ func uniqueChildPath(parent, name string) (string, string, error) {
 		}
 	}
 	return "", "", errors.New("无法生成唯一名称")
+}
+
+func uniqueChildPath(parent, name string) (string, string, error) {
+	return uniqueChildPathWith(parent, name, func(base string, n int, ext string) string {
+		return fmt.Sprintf("%s %d%s", base, n+1, ext)
+	})
 }
 
 func CreateFolder(parent, name string) (*model.FileEntry, error) {
@@ -475,17 +483,9 @@ func DeleteEntry(path string) error {
 }
 
 func ReadDirEntries(path string) ([]model.FileEntry, error) {
-	return ReadDirEntriesWithVisiblePath(path, "")
-}
-
-func ReadDirEntriesWithVisiblePath(path, visiblePath string) ([]model.FileEntry, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
-	}
-	visibleAbs := ""
-	if visiblePath != "" {
-		visibleAbs, _ = filepath.Abs(visiblePath)
 	}
 	entries, err := os.ReadDir(abs)
 	if err != nil {
@@ -495,7 +495,7 @@ func ReadDirEntriesWithVisiblePath(path, visiblePath string) ([]model.FileEntry,
 	for _, e := range entries {
 		name := e.Name()
 		full := filepath.Join(abs, name)
-		if ShouldSkipName(name) && full != visibleAbs {
+		if ShouldSkipName(name) {
 			continue
 		}
 		info, err := e.Info()
@@ -513,6 +513,14 @@ func ReadDirEntriesWithVisiblePath(path, visiblePath string) ([]model.FileEntry,
 		})
 	}
 	return out, nil
+}
+
+// StripURLMeta 去掉 Markdown 链接地址里的 ?query 与 #hash 元数据，用于定位磁盘上的文件。
+func StripURLMeta(src string) string {
+	if i := strings.IndexAny(src, "?#"); i >= 0 {
+		return src[:i]
+	}
+	return src
 }
 
 func MimeForExt(path string) string {

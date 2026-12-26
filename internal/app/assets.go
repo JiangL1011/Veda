@@ -197,14 +197,6 @@ func (a *App) SaveAsset(workspacePath, docPath, name, contentType string, data [
 	return &model.ImportedAsset{Name: savedName, Path: full, MarkdownPath: filepath.ToSlash(markdownPath)}, nil
 }
 
-// stripURLMeta 去掉 Markdown 图片地址里的 ?query 与 #hash 元数据，用于定位磁盘上的文件。
-func stripURLMeta(src string) string {
-	if i := strings.IndexAny(src, "?#"); i >= 0 {
-		src = src[:i]
-	}
-	return src
-}
-
 // ResolveImagePath 解析文档里的图片相对路径并返回本地绝对路径。
 func (a *App) ResolveImagePath(workspacePath, fromDir, src string) (string, error) {
 	src = strings.TrimSpace(src)
@@ -214,7 +206,7 @@ func (a *App) ResolveImagePath(workspacePath, fromDir, src string) (string, erro
 	if decoded, err := url.PathUnescape(src); err == nil {
 		src = decoded
 	}
-	src = filepath.FromSlash(stripURLMeta(src))
+	src = filepath.FromSlash(files.StripURLMeta(src))
 	if filepath.IsAbs(src) {
 		return filepath.Clean(src), nil
 	}

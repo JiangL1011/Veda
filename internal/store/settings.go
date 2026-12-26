@@ -2,7 +2,6 @@ package store
 
 import (
 	"encoding/json"
-	"errors"
 	"math"
 	"os"
 	"path/filepath"
@@ -140,10 +139,6 @@ func NormalizeEditorWidth(value string) string {
 	}
 	return s + "px"
 }
-
-// EditorWidthPixels 把编辑区宽度解析为可用于布局的 style.Length 数值由调用方转换。
-// 返回百分比时为 0 到 1 的比例，否则为像素值。
-func EditorWidthSize(value string) (size float64, percent bool) { return ParseEditorWidth(value) }
 
 func normalizeSettings(s *model.AppSettings) {
 	normalizeGeneral(&s.General)
@@ -333,16 +328,4 @@ func (s *SettingsStore) Save(settings model.AppSettings) (model.AppSettings, err
 		return settings, err
 	}
 	return settings, nil
-}
-
-// ParseSettingsJSON 供测试与迁移读取原始 JSON。
-func ParseSettingsJSON(raw []byte) (model.AppSettings, error) {
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		return DefaultSettings(), nil
-	}
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return DefaultSettings(), errors.New("设置文件格式无效")
-	}
-	return parseSettingsJSON(raw), nil
 }

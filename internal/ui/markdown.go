@@ -3,15 +3,12 @@ package ui
 import (
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
-
-	"veda/internal/model"
 )
 
 func (d *DocState) markdownToolbar(editing bool) {
@@ -184,6 +181,3 @@ func (d *DocState) pasteImage() bool {
 	d.insertLocalImage(name, raw)
 	return true
 }
-
-var _ = strings.TrimSpace
-var _ = model.FileEntry{}

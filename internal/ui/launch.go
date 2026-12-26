@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -146,9 +145,6 @@ func launchIconColor(path string) string {
 	for _, b := range []byte(path) {
 		sum += int(b)
 	}
-	if sum < 0 {
-		sum = -sum
-	}
 	return launchIconPalette[sum%len(launchIconPalette)]
 }
 
@@ -166,7 +162,6 @@ func (w *WindowState) removeLaunchWorkspace(path string) {
 		return
 	}
 	w.launchWorkspaces.Set(paths)
-	w.projects.Set(paths)
 }
 
 func (w *WindowState) launchDialogs() {
@@ -272,6 +267,7 @@ func (w *WindowState) confirmNewWorkspace() {
 	}
 	w.newWorkspaceOpen.Set(false)
 	w.newWorkspaceErr.Set("")
+	_, _ = w.app.RegisterWorkspace(entry.Path)
 	w.reloadLaunchWorkspaces()
 	w.setTarget(&model.OpenTarget{Kind: "directory", Path: entry.Path})
 }
@@ -280,8 +276,6 @@ func (w *WindowState) chooseTarget(kind string) {
 	pick := w.u.pickFile
 	if kind == "directory" {
 		pick = w.u.pickFolder
-	} else {
-		pick = w.u.pickFile
 	}
 	if w.win == nil {
 		t, err := pick(nil)
@@ -313,47 +307,9 @@ func (w *WindowState) chooseTarget(kind string) {
 	}()
 }
 
-func (w *WindowState) openProjectPicker() {
-	paths, _ := w.app.WorkspacePaths()
-	w.projects.Set(paths)
-	w.projectOpen.Set(true)
-}
-
-func (w *WindowState) projectDialog() {
-	ui.Dialog(w.projectOpen, func(panel ui.Element) {
-		panel.Style(s.Width(480), s.MaxWidth(620), s.Padding(18)).Label(w.tr("launch.pickWorkspace"))
-		ui.Column().Style(s.Gap(10)).Children(func() {
-			ui.Text(w.tr("launch.pickWorkspace")).Style(s.FontSize(16), s.FontWeight(s.Bold))
-			ui.Show(func() bool { return len(w.projects.Get()) == 0 }, func() {
-				ui.Text(w.tr("launch.noWorkspaces")).Style(mutedText, s.Padding(12, 0))
-			}, func() {
-				ui.ScrollView().Style(s.MaxHeight(340), s.Width(s.Fill)).Children(func() {
-					ui.For(w.projects, func(p string) string { return p }, func(p string) {
-						ui.Column().Style(
-							s.Padding(10, 12), s.Radius(8), s.Gap(2), s.Cursor(s.CursorPointer),
-							s.Hover(s.Background(s.Palette.SurfaceHover)),
-						).OnClick(func() {
-							w.projectOpen.Set(false)
-							w.openLaunchWorkspace(p)
-						}).Children(func() {
-							ui.Text(filepath.Base(p)).Style(s.FontWeight(s.Medium), s.SingleLine(true))
-							ui.Text(p).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-						})
-					})
-				})
-			})
-			ui.Row().Style(s.Justify(s.End)).Children(func() {
-				ui.Button(w.tr("launch.close")).OnClick(func() { w.projectOpen.Set(false) })
-			})
-		})
-	})
-}
-
 func fileBase(path string) string {
 	if i := strings.LastIndexAny(path, `/\`); i >= 0 {
 		return path[i+1:]
 	}
 	return path
 }
-
-var _ = mygo.App

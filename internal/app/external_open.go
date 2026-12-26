@@ -14,11 +14,14 @@ import (
 // AssociatedFileExtensions 是应用关联的文件扩展名。
 var AssociatedFileExtensions = []string{".md", ".markdown", ".txt", ".text"}
 
-var associatedFileExtensionSet = map[string]struct{}{
-	".md":       {},
-	".markdown": {},
-	".txt":      {},
-	".text":     {},
+func isAssociatedFileExtension(ext string) bool {
+	ext = strings.ToLower(ext)
+	for _, known := range AssociatedFileExtensions {
+		if ext == known {
+			return true
+		}
+	}
+	return false
 }
 
 // OpenTargetForPath 校验来自操作系统的路径并转换为打开目标。
@@ -44,7 +47,7 @@ func OpenTargetForPath(path, workingDir string) *model.OpenTarget {
 	if !info.Mode().IsRegular() {
 		return nil
 	}
-	if _, ok := associatedFileExtensionSet[strings.ToLower(filepath.Ext(abs))]; !ok {
+	if !isAssociatedFileExtension(filepath.Ext(abs)) {
 		return nil
 	}
 	return &model.OpenTarget{Kind: "file", Path: abs}

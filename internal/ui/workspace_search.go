@@ -140,6 +140,16 @@ func (s *WorkspaceSearchState) startSearch() {
 	}()
 }
 
+func (s *WorkspaceSearchState) activeIndex(items []wsSearchItem) int {
+	active := s.active.Peek()
+	for i, it := range items {
+		if it.ID == active {
+			return i
+		}
+	}
+	return 0
+}
+
 func (s *WorkspaceSearchState) firstItemID() string {
 	items := s.items()
 	if len(items) == 0 {
@@ -199,14 +209,7 @@ func (s *WorkspaceSearchState) view() {
 					if ev.Key == ui.KeyEnter && ev.Mods == 0 {
 						items := s.items()
 						if len(items) > 0 {
-							idx := 0
-							for i, it := range items {
-								if it.ID == s.active.Peek() {
-									idx = i
-									break
-								}
-							}
-							s.jump(items[idx])
+							s.jump(items[s.activeIndex(items)])
 						}
 						return true
 					}
@@ -215,13 +218,7 @@ func (s *WorkspaceSearchState) view() {
 						if len(items) == 0 {
 							return true
 						}
-						idx := 0
-						for i, it := range items {
-							if it.ID == s.active.Peek() {
-								idx = i
-								break
-							}
-						}
+						idx := s.activeIndex(items)
 						if ev.Key == ui.KeyDown {
 							idx = (idx + 1) % len(items)
 						} else {
@@ -232,9 +229,9 @@ func (s *WorkspaceSearchState) view() {
 					}
 					return false
 				})
-				s.modeButton("Aa", s.caseSensitive, "search.matchCase")
-				s.modeButton("ab", s.wholeWord, "search.wholeWord")
-				s.modeButton(".*", s.useRegex, "search.regex")
+				searchModeButton(s.w, "Aa", s.caseSensitive, "search.matchCase", s.schedule)
+				searchModeButton(s.w, "ab", s.wholeWord, "search.wholeWord", s.schedule)
+				searchModeButton(s.w, ".*", s.useRegex, "search.regex", s.schedule)
 			})
 			ui.Show(func() bool { return s.searchErr.Get() != "" }, func() {
 				ui.Text(func() string { return s.searchErr.Get() }).Style(st.Padding(10, 14), st.TextColor(st.Palette.Danger), st.FontSize(12))
@@ -276,7 +273,7 @@ func (s *WorkspaceSearchState) view() {
 									ui.Text(strings.TrimSpace(it.Match.LineText)).Style(st.FontSize(12), st.TextColor(st.Palette.TextMuted), st.SingleLine(true))
 								})
 							}).Select(s.active).RowLabel(func(it wsSearchItem) string { return it.RelPath + ":" + it.Match.Match }).Label(s.w.tr("search.workspaceTitle")).Style(st.Grow(1), st.Width(st.Fill))
-							listOnActivate(list, s.jump)
+							list.OnActivate(s.jump)
 						})
 					})
 				})
@@ -295,16 +292,5 @@ func (s *WorkspaceSearchState) view() {
 				ui.Button(s.w.tr("launch.close")).OnClick(func() { s.open.Set(false) })
 			})
 		})
-	})
-}
-
-func listOnActivate(list *ui.ListElement[wsSearchItem, string], fn func(wsSearchItem)) {
-	list.OnActivate(fn)
-}
-
-func (s *WorkspaceSearchState) modeButton(label string, sig *ui.Signal[bool], tipKey string) {
-	ui.Button(label).Tooltip(s.w.tr(tipKey)).Style(toolBtn, sDynamicChecked(sig)).OnClick(func() {
-		sig.Set(!sig.Peek())
-		s.schedule()
 	})
 }

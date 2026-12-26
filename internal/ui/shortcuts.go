@@ -78,15 +78,6 @@ func shortcutMatches(raw string, ev ui.KeyEvent) bool {
 	return ks.Key == ev.Key && ks.Mods == ev.Mods
 }
 
-// formatShortcutForDisplay 返回用于设置页展示的快捷键文本。
-func formatShortcutForDisplay(raw string) string {
-	ks := parseShortcut(raw)
-	if ks.IsZero() {
-		return ""
-	}
-	return ks.String()
-}
-
 // shortcutFromKeyShortcut 把录制得到的结果写回设置字符串。空快捷键写空串。
 func shortcutFromKeyShortcut(ks ui.KeyShortcut) string {
 	if ks.IsZero() {

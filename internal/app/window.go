@@ -1,7 +1,5 @@
 package app
 
-import "veda/internal/model"
-
 const (
 	DefaultWindowWidth  = 1200
 	DefaultWindowHeight = 800
@@ -91,17 +89,4 @@ func SpawnWindowLayout(parent WindowRect, work WindowRect) WindowRect {
 	}
 	ClampLayoutToWorkArea(&out, work)
 	return out
-}
-
-// WindowRectFor 把 MyGo 屏幕上的矩形换算为 WindowRect（供 UI 层使用）。
-func WindowRectFor(x, y, width, height int) WindowRect {
-	return WindowRect{X: x, Y: y, Width: width, Height: height}
-}
-
-// TargetKind 返回打开目标的类型。
-func TargetKind(target *model.OpenTarget) string {
-	if target == nil {
-		return ""
-	}
-	return target.Kind
 }
