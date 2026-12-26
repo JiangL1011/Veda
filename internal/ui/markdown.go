@@ -25,14 +25,18 @@ func (d *DocState) markdownToolbar(editing bool) {
 		fn()
 		d.markDirty()
 	}
-	button := func(label, tip string, on func(f richtext.Formatting) bool, run func(), look s.Attr) ui.Element {
-		return ui.Button(label).Tooltip(tip).OnClick(func() { apply(run) }).Style(s.Dynamic(func() s.Attr {
-			base := s.Of(toolBtn2, look)
+	button := func(iconName, label, tip string, on func(f richtext.Formatting) bool, run func()) ui.Element {
+		el := ui.Button("").Label(label).Tooltip(tip).OnClick(func() { apply(run) }).Style(s.Dynamic(func() s.Attr {
+			base := toolBtn2
 			if on != nil && on(f.Get()) {
 				return s.Of(base, s.Background(s.Palette.Accent.Alpha(0.18)), s.TextColor(s.Palette.Accent))
 			}
 			return base
 		}))
+		el.Children(func() {
+			ui.Icon(svgIcon(iconName)).Style(s.Width(16), s.Height(16), s.NoShrink(true))
+		})
+		return el
 	}
 	ui.Row().Style(
 		s.Width(s.Fill), s.NoShrink(true), s.Padding(6, 12), s.Gap(4), s.Align(s.Center),
@@ -58,30 +62,30 @@ func (d *DocState) markdownToolbar(editing bool) {
 			}
 		})
 		ui.Box().Style(s.Width(1), s.Height(18), s.Background(s.Palette.Border))
-		button("B", "Bold", func(fm richtext.Formatting) bool { return fm.Bold == richtext.FormatOn }, doc.ToggleBold, s.FontWeight(s.Bold))
-		button("I", "Italic", func(fm richtext.Formatting) bool { return fm.Italic == richtext.FormatOn }, doc.ToggleItalic, s.Italic(true))
-		button("U", "Underline", func(fm richtext.Formatting) bool { return fm.Underline == richtext.FormatOn }, doc.ToggleUnderline, s.Underline(true))
-		button("S", "Strikethrough", func(fm richtext.Formatting) bool { return fm.Strikethrough == richtext.FormatOn }, doc.ToggleStrikethrough, s.Strikethrough(true))
-		button("</>", "Code", func(fm richtext.Formatting) bool { return fm.Code == richtext.FormatOn }, doc.ToggleCode, s.Attr{})
-		button("Link", "Link", func(fm richtext.Formatting) bool { return fm.Link != "" }, func() { d.openLinkDialog() }, s.Attr{})
+		button("bold", "Bold", "Bold", func(fm richtext.Formatting) bool { return fm.Bold == richtext.FormatOn }, doc.ToggleBold)
+		button("italic", "Italic", "Italic", func(fm richtext.Formatting) bool { return fm.Italic == richtext.FormatOn }, doc.ToggleItalic)
+		button("underline", "Underline", "Underline", func(fm richtext.Formatting) bool { return fm.Underline == richtext.FormatOn }, doc.ToggleUnderline)
+		button("strikethrough", "Strikethrough", "Strikethrough", func(fm richtext.Formatting) bool { return fm.Strikethrough == richtext.FormatOn }, doc.ToggleStrikethrough)
+		button("code", "Code", "Code", func(fm richtext.Formatting) bool { return fm.Code == richtext.FormatOn }, doc.ToggleCode)
+		button("link", "Link", "Link", func(fm richtext.Formatting) bool { return fm.Link != "" }, func() { d.openLinkDialog() })
 		ui.Box().Style(s.Width(1), s.Height(18), s.Background(s.Palette.Border))
-		button("•", "Bulleted list", func(fm richtext.Formatting) bool { return fm.Paragraph.List == richtext.Bullets }, func() { doc.ToggleList(richtext.Bullets) }, s.Attr{})
-		button("1.", "Numbered list", func(fm richtext.Formatting) bool { return fm.Paragraph.List == richtext.Numbers }, func() { doc.ToggleList(richtext.Numbers) }, s.Attr{})
-		button("☐", "Checklist", func(fm richtext.Formatting) bool { return fm.Paragraph.List == richtext.Tasks }, func() { doc.ToggleList(richtext.Tasks) }, s.Attr{})
-		button("→", "Indent", nil, func() { doc.Indent(1) }, s.Attr{})
-		button("←", "Outdent", nil, func() { doc.Indent(-1) }, s.Attr{})
-		button("❝", "Quote", func(fm richtext.Formatting) bool { return fm.Paragraph.Quote }, doc.ToggleQuote, s.Attr{})
-		button("{}", "Code block", func(fm richtext.Formatting) bool { return fm.Paragraph.CodeBlock }, doc.ToggleCodeBlock, s.Attr{})
+		button("list", "Bulleted list", "Bulleted list", func(fm richtext.Formatting) bool { return fm.Paragraph.List == richtext.Bullets }, func() { doc.ToggleList(richtext.Bullets) })
+		button("list-numbers", "Numbered list", "Numbered list", func(fm richtext.Formatting) bool { return fm.Paragraph.List == richtext.Numbers }, func() { doc.ToggleList(richtext.Numbers) })
+		button("checklist", "Checklist", "Checklist", func(fm richtext.Formatting) bool { return fm.Paragraph.List == richtext.Tasks }, func() { doc.ToggleList(richtext.Tasks) })
+		button("indent-increase", "Indent", "Indent", nil, func() { doc.Indent(1) })
+		button("indent-decrease", "Outdent", "Outdent", nil, func() { doc.Indent(-1) })
+		button("quote", "Quote", "Quote", func(fm richtext.Formatting) bool { return fm.Paragraph.Quote }, doc.ToggleQuote)
+		button("braces", "Code block", "Code block", func(fm richtext.Formatting) bool { return fm.Paragraph.CodeBlock }, doc.ToggleCodeBlock)
 		ui.Box().Style(s.Width(1), s.Height(18), s.Background(s.Palette.Border))
-		button("Img", "Import local image", nil, func() { d.pickLocalImage() }, s.Attr{})
-		button("https", "Import web image", nil, func() {
+		button("photo-plus", "Import local image", "Import local image", nil, func() { d.pickLocalImage() })
+		button("world", "Import web image", "Import web image", nil, func() {
 			d.remoteURL.Set("")
 			d.remoteErr.Set("")
 			d.remoteOpen.Set(true)
-		}, s.Attr{})
+		})
 		ui.Spacer()
-		ui.Button("↶").Tooltip("Undo").Disabled(func() bool { return !doc.CanUndo() }).Style(toolBtn2).OnClick(func() { apply(doc.Undo) })
-		ui.Button("↷").Tooltip("Redo").Disabled(func() bool { return !doc.CanRedo() }).Style(toolBtn2).OnClick(func() { apply(doc.Redo) })
+		iconButton("arrow-back-up", "Undo", "Undo", toolBtn2).Disabled(func() bool { return !doc.CanUndo() }).OnClick(func() { apply(doc.Undo) })
+		iconButton("arrow-forward-up", "Redo", "Redo", toolBtn2).Disabled(func() bool { return !doc.CanRedo() }).OnClick(func() { apply(doc.Redo) })
 	})
 }
 

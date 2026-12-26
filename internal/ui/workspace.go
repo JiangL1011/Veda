@@ -107,12 +107,14 @@ func (ws *WorkspaceState) sidebarView(bar ui.Reader[ui.TitleBar]) {
 			)
 		})).Children(func() {
 			ui.Text(func() string { return filepath.Base(ws.target.Path) }).Style(s.FontWeight(s.Semibold), s.FontSize(13), s.SingleLine(true), s.Grow(1))
-			ui.Button("＋").Tooltip(ws.w.tr("sidebar.newDocument")).Style(iconBtn, s.Padding(2, 6)).OnClick(func() {
+			docLabel := ws.w.tr("sidebar.newDocument")
+			folderLabel := ws.w.tr("sidebar.newFolder")
+			iconButton("file-plus", docLabel, docLabel, iconBtn, s.Padding(2, 6)).OnClick(func() {
 				if ws.tree != nil {
 					ws.tree.startCreate(ws.target.Path, "document")
 				}
 			})
-			ui.Button("▱").Tooltip(ws.w.tr("sidebar.newFolder")).Style(iconBtn, s.Padding(2, 6)).OnClick(func() {
+			iconButton("folder-plus", folderLabel, folderLabel, iconBtn, s.Padding(2, 6)).OnClick(func() {
 				if ws.tree != nil {
 					ws.tree.startCreate(ws.target.Path, "folder")
 				}

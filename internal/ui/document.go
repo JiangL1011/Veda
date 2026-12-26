@@ -693,25 +693,38 @@ func (d *DocState) header(hasSidebar bool) {
 		}))
 		ui.Spacer()
 		ui.Show(func() bool { return d.kind == "markdown" }, func() {
-			ui.Button("☰").Tooltip(d.w.tr("headingPanel.title")).Style(iconBtn).OnClick(func() {
+			headingLabel := d.w.tr("headingPanel.title")
+			iconButton("menu-2", headingLabel, headingLabel, iconBtn).OnClick(func() {
 				d.headingOpen.Set(!d.headingOpen.Peek())
 			})
 		})
 		ui.Show(func() bool { return d.isHTML && d.loaded.Get() && !d.editing.Get() }, func() {
-			ui.Button(func() string {
+			ui.Button("").Label(func() string {
 				if d.previewMode.Get() {
 					return d.w.tr("editor.previewSource")
 				}
 				return d.w.tr("editor.previewHtml")
-			}).Style(toolBtn).OnClick(func() {
+			}).Tooltip(func() string {
+				if d.previewMode.Get() {
+					return d.w.tr("editor.previewSource")
+				}
+				return d.w.tr("editor.previewHtml")
+			}).Style(iconBtn).OnClick(func() {
 				d.previewMode.Set(!d.previewMode.Peek())
+			}).Children(func() {
+				ui.Icon(func() *ui.SVG {
+					if d.previewMode.Get() {
+						return svgIcon("code")
+					}
+					return svgIcon("eye")
+				}).Style(s.Width(16), s.Height(16), s.NoShrink(true))
 			})
 		})
-		ui.Button(func() string {
+		ui.Button("").Label(func() string {
 			if d.editing.Get() {
-				return "🔓"
+				return d.w.tr("editor.lockOn")
 			}
-			return "🔒"
+			return d.w.tr("editor.lockOff")
 		}).Tooltip(func() string {
 			if d.editing.Get() {
 				return d.w.tr("editor.lockOn")
@@ -719,6 +732,13 @@ func (d *DocState) header(hasSidebar bool) {
 			return d.w.tr("editor.lockOff")
 		}).Disabled(func() bool { return !d.writable.Get() }).Style(iconBtn).OnClick(func() {
 			d.setEditing(!d.editing.Peek())
+		}).Children(func() {
+			ui.Icon(func() *ui.SVG {
+				if d.editing.Get() {
+					return svgIcon("lock-open")
+				}
+				return svgIcon("lock")
+			}).Style(s.Width(16), s.Height(16), s.NoShrink(true))
 		})
 		if !hasSidebar {
 			d.w.settingsButton()
@@ -870,7 +890,8 @@ func (d *DocState) headingPanelView() {
 	).Children(func() {
 		ui.Row().Style(s.Padding(8, 10), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text(d.w.tr("headingPanel.title")).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.Grow(1))
-			ui.Button("×").Tooltip(d.w.tr("headingPanel.close")).Style(iconBtn, s.Padding(1, 4)).OnClick(func() {
+			closeLabel := d.w.tr("headingPanel.close")
+			iconButtonSized("x", closeLabel, closeLabel, 14, iconBtn, s.Padding(1, 4)).OnClick(func() {
 				d.headingOpen.Set(false)
 			})
 		})

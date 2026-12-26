@@ -340,17 +340,20 @@ func (t *TreeState) entryRow(r treeRow) {
 	row.Children(func() {
 		// 折叠箭头 / 图标。
 		if entry.IsDir {
-			ui.Text(func() string {
-				_ = t.revisionSignal()
-				if t.open[entry.Path] {
-					return "▾"
-				}
-				return "▸"
-			}).Style(s.FontSize(10), s.Width(10), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+			ui.Icon(svgIcon("chevron-right")).Style(
+				s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true),
+				s.Dynamic(func() s.Attr {
+					_ = t.revisionSignal()
+					if t.open[entry.Path] {
+						return s.Rotate(90)
+					}
+					return s.Attr{}
+				}),
+			)
 		} else {
-			ui.Box().Style(s.Width(10), s.NoShrink(true))
+			ui.Box().Style(s.Width(12), s.NoShrink(true))
 		}
-		ui.Text(fileTypeGlyph(entry)).Style(s.FontSize(12), s.Width(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+		ui.Icon(svgIcon(fileTypeIcon(entry))).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		// 行内重命名或名称。
 		ui.Show(func() bool { return t.renaming.Get() == entry.Path }, func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
@@ -389,36 +392,17 @@ func (t *TreeState) entryRow(r treeRow) {
 			ui.Row().Style(
 				s.Opacity(0), s.GroupHover(s.Opacity(1)), s.Gap(2), s.NoShrink(true), s.Align(s.Center),
 			).Children(func() {
-				ui.Button("＋").Tooltip(t.w.tr("sidebar.newDocument")).Style(iconBtn, s.Padding(0, 4), s.FontSize(11)).OnClick(func() {
+				docLabel := t.w.tr("sidebar.newDocument")
+				folderLabel := t.w.tr("sidebar.newFolder")
+				iconButtonSized("file-plus", docLabel, docLabel, 14, iconBtn, s.Padding(0, 4)).OnClick(func() {
 					t.startCreate(entry.Path, "document")
 				})
-				ui.Button("▱").Tooltip(t.w.tr("sidebar.newFolder")).Style(iconBtn, s.Padding(0, 4), s.FontSize(11)).OnClick(func() {
+				iconButtonSized("folder-plus", folderLabel, folderLabel, 14, iconBtn, s.Padding(0, 4)).OnClick(func() {
 					t.startCreate(entry.Path, "folder")
 				})
 			})
 		}
 	})
-}
-
-func fileTypeGlyph(e model.FileEntry) string {
-	if e.IsDir {
-		return "📁"
-	}
-	switch e.Kind {
-	case files.KindMarkdown:
-		return "M"
-	case files.KindText:
-		if strings.EqualFold(filepath.Ext(e.Name), ".html") || strings.EqualFold(filepath.Ext(e.Name), ".htm") {
-			return "<>"
-		}
-		return "T"
-	case files.KindImage, files.KindSVG:
-		return "🖼"
-	case files.KindVideo:
-		return "▶"
-	default:
-		return "•"
-	}
 }
 
 func (t *TreeState) creatingRow(r treeRow) {
@@ -439,12 +423,12 @@ func (t *TreeState) creatingRow(r treeRow) {
 			s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4),
 			s.Padding(4, 6, 4, float32(8+r.Depth*14)),
 		).Children(func() {
-			ui.Box().Style(s.Width(10), s.NoShrink(true))
-			glyph := "T"
+			ui.Box().Style(s.Width(12), s.NoShrink(true))
+			iconName := "markdown"
 			if r.CreateKind == "folder" {
-				glyph = "📁"
+				iconName = "folder"
 			}
-			ui.Text(glyph).Style(s.FontSize(12), s.Width(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+			ui.Icon(svgIcon(iconName)).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 			input := ui.TextInput(t.createName)
 			input.AutoFocus()
 			input.OnSubmit(commit)

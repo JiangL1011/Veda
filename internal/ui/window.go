@@ -278,17 +278,19 @@ func (w *WindowState) runOnMain(fn func()) {
 }
 
 func (w *WindowState) settingsButton() {
-	ui.Button("⚙").Tooltip(w.tr("sidebar.settings")).Style(iconBtn, s.Padding(5, 9), s.FontSize(15)).OnClick(func() {
+	iconButton("settings", w.tr("sidebar.settings"), w.tr("sidebar.settings"), iconBtn, s.Padding(5, 8)).OnClick(func() {
 		w.openSettings(0)
 	})
 }
 
 func (w *WindowState) updateButton() {
 	ui.Show(func() bool { return w.u.available.Get() != "" }, func() {
-		ui.Button(func() string {
-			return "↑ " + w.u.available.Get()
-		}).Tooltip(w.tr("update.buttonHint")).Style(iconBtn, s.Padding(5, 9), s.FontSize(12), s.TextColor(s.Palette.Accent)).OnClick(func() {
+		el := ui.Button("").Label(w.tr("update.button")).Tooltip(w.tr("update.buttonHint")).Style(iconBtn, s.Padding(5, 8), s.TextColor(s.Palette.Accent)).OnClick(func() {
 			checkForUpdates()
+		})
+		el.Children(func() {
+			ui.Icon(svgIcon("download")).Style(s.Width(15), s.Height(15), s.NoShrink(true))
+			ui.Text(func() string { return w.u.available.Get() }).Style(s.FontSize(12))
 		})
 	})
 }

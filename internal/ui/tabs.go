@@ -276,7 +276,8 @@ func (t *TabsState) tabStrip(bar ui.Reader[ui.TitleBar], hasSidebar bool) {
 				})
 			} else {
 				ui.Show(func() bool { return t.scroll.X() > 1 }, func() {
-					ui.Button("‹").Tooltip(t.w.tr("tabs.scrollLeft")).Style(iconBtn, s.Width(24), s.Height(s.Fill), s.Radius(0), s.NoShrink(true)).OnClick(func() {
+					label := t.w.tr("tabs.scrollLeft")
+					iconButtonSized("chevron-left", label, label, 14, iconBtn, s.Padding(0), s.Width(24), s.Height(s.Fill), s.Radius(0), s.NoShrink(true)).OnClick(func() {
 						t.scroll.ScrollTo(max(0, t.scroll.X()-140), 0)
 					})
 				})
@@ -286,7 +287,8 @@ func (t *TabsState) tabStrip(bar ui.Reader[ui.TitleBar], hasSidebar bool) {
 					})
 				})
 				ui.Show(func() bool { return t.scroll.X() < t.scroll.MaxX()-1 }, func() {
-					ui.Button("›").Tooltip(t.w.tr("tabs.scrollRight")).Style(iconBtn, s.Width(24), s.Height(s.Fill), s.Radius(0), s.NoShrink(true)).OnClick(func() {
+					label := t.w.tr("tabs.scrollRight")
+					iconButtonSized("chevron-right", label, label, 14, iconBtn, s.Padding(0), s.Width(24), s.Height(s.Fill), s.Radius(0), s.NoShrink(true)).OnClick(func() {
 						t.scroll.ScrollTo(min(t.scroll.MaxX(), t.scroll.X()+140), 0)
 					})
 				})
@@ -333,7 +335,8 @@ func (t *TabsState) tabItem(path string) {
 	row.OnDrop[string](func(from string, _ ui.Point) { t.moveTabBefore(from, path) })
 	row.Children(func() {
 		ui.Text(fileBase(path)).Style(s.FontSize(12), s.SingleLine(true), s.MaxWidth(150))
-		ui.Button("×").Tooltip(t.w.tr("tabs.close")).Style(iconBtn, s.Padding(1, 4), s.FontSize(12)).OnClick(func() {
+		closeLabel := t.w.tr("tabs.close")
+		iconButtonSized("x", closeLabel, closeLabel, 12, iconBtn, s.Padding(1, 4)).OnClick(func() {
 			t.closeTab(path)
 		})
 	})

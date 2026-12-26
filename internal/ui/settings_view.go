@@ -85,7 +85,8 @@ func (w *WindowState) settingsDialog() {
 			// 顶部标题栏。
 			ui.Row().Style(s.Height(46), s.NoShrink(true), s.Padding(0, 16), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 				ui.Text(w.tr("settings.title")).Style(s.FontSize(15), s.FontWeight(s.Bold), s.Grow(1))
-				ui.Button("×").Tooltip(w.tr("settings.close")).Style(iconBtn).OnClick(func() { w.settingsOpen.Set(false) })
+				closeLabel := w.tr("settings.close")
+				iconButton("x", closeLabel, closeLabel, iconBtn).OnClick(func() { w.settingsOpen.Set(false) })
 			})
 			ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 				// 左侧导航。
@@ -190,7 +191,8 @@ func (w *WindowState) settingsGeneralPage() {
 		})
 		w.settingsRow(w.tr("settings.maxDocTabs"), w.tr("settings.maxDocTabsHint"), func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Button("-").Style(iconBtn).OnClick(func() {
+				decLabel := w.tr("settings.decrease")
+				iconButton("minus", decLabel, decLabel, iconBtn).OnClick(func() {
 					w.updateDraft(func(a *model.AppSettings) {
 						if a.General.MaxDocTabs > 1 {
 							a.General.MaxDocTabs--
@@ -198,7 +200,8 @@ func (w *WindowState) settingsGeneralPage() {
 					})
 				})
 				ui.Text(func() string { return strconv.Itoa(draft.Get().General.MaxDocTabs) }).Style(s.Width(30), s.TextAlign(s.Center), s.FontSize(13))
-				ui.Button("+").Style(iconBtn).OnClick(func() {
+				incLabel := w.tr("settings.increase")
+				iconButton("plus", incLabel, incLabel, iconBtn).OnClick(func() {
 					w.updateDraft(func(a *model.AppSettings) {
 						if a.General.MaxDocTabs < 100 {
 							a.General.MaxDocTabs++

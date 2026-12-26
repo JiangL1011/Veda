@@ -113,15 +113,15 @@ func TestSingleFileDocOpenReadonlyAndSave(t *testing.T) {
 	}
 	assertClean(t, tt)
 	// 点击锁切换到编辑模式。
-	if err := tt.Click("🔒"); err != nil {
+	if err := tt.Click("切换为编辑"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if !d.editing.Peek() {
 		t.Fatal("clicking lock should enable editing")
 	}
-	if !tt.HasText("🔓") {
-		t.Fatalf("lock icon should change, texts=%v", tt.Texts())
+	if !tt.HasText("切换为只读") {
+		t.Fatalf("lock label should change, texts=%v", tt.Texts())
 	}
 	// 模拟编辑并直接保存（自动保存定时器在真实窗口中生效）。
 	d.doc.InsertText(" world")
@@ -393,7 +393,7 @@ func TestSettingsDialogAndPersistence(t *testing.T) {
 	u, a := newTestUI(t)
 	w := newWindowState(u, nil, 1)
 	tt := ui.NewTester(func() { w.view() }, 1000, 700)
-	if err := tt.Click("⚙"); err != nil {
+	if err := tt.Click("设置"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -403,7 +403,7 @@ func TestSettingsDialogAndPersistence(t *testing.T) {
 	assertClean(t, tt)
 	// 修改最大标签数并持久化。
 	before := w.settingsDraft.Peek().General.MaxDocTabs
-	if err := tt.Click("+"); err != nil {
+	if err := tt.Click("增加"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

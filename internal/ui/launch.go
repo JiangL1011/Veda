@@ -25,13 +25,13 @@ func (w *WindowState) launchView() {
 			ui.Text(w.tr("launch.title")).Style(s.FontSize(28), s.FontWeight(s.Semibold))
 			ui.Text(w.tr("launch.subtitle")).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 			ui.Row().Style(s.Gap(16), s.Margin(20, 0, 0, 0)).Children(func() {
-				w.launchCard("launch.openFile", "launch.openFileHint", "📄", func() {
+				w.launchCard("launch.openFile", "launch.openFileHint", "file", func() {
 					w.chooseTarget("file")
 				})
-				w.launchCard("launch.openFolder", "launch.openFolderHint", "📁", func() {
+				w.launchCard("launch.openFolder", "launch.openFolderHint", "folder", func() {
 					w.chooseTarget("directory")
 				})
-				w.launchCard("launch.openProject", "launch.openProjectHint", "🗂", func() {
+				w.launchCard("launch.openProject", "launch.openProjectHint", "folders", func() {
 					w.openProjectPicker()
 				})
 			})
@@ -50,9 +50,9 @@ func (w *WindowState) launchView() {
 	})
 }
 
-func (w *WindowState) launchCard(titleKey, hintKey, glyph string, onClick func()) {
+func (w *WindowState) launchCard(titleKey, hintKey, iconName string, onClick func()) {
 	ui.Column().Style(cardStyle, s.Width(210), s.Gap(8)).OnClick(onClick).Children(func() {
-		ui.Text(glyph).Style(s.FontSize(26))
+		ui.Icon(svgIcon(iconName)).Style(s.Width(28), s.Height(28))
 		ui.Text(w.tr(titleKey)).Style(s.FontSize(16), s.FontWeight(s.Medium))
 		ui.Text(w.tr(hintKey)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	})

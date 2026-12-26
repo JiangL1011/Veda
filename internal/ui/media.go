@@ -45,8 +45,8 @@ func (d *DocState) videoView() {
 	ui.Column().Style(fillCol).Children(func() {
 		ui.Video(player).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Background(s.Hex("#000000")))
 		ui.Row().Style(s.Padding(8, 12), s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Button("▶").OnClick(func() { player.Play() })
-			ui.Button("⏸").OnClick(func() { player.Pause() })
+			iconButton("player-play", "Play", "Play").OnClick(func() { player.Play() })
+			iconButton("player-pause", "Pause", "Pause").OnClick(func() { player.Pause() })
 			ui.Text(func() string {
 				if player.Playing() {
 					return "Playing"
