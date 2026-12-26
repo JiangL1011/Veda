@@ -1,0 +1,817 @@
+package ui
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/richtext"
+
+	"veda/internal/app"
+	"veda/internal/model"
+)
+
+func withHome(t *testing.T) *app.App {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	return app.New(func() string { return "1.2.3" })
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newTestUI(t *testing.T) (*UI, *app.App) {
+	t.Helper()
+	a := withHome(t)
+	u := New(a)
+	return u, a
+}
+
+func assertClean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("untracked reads: %v", u)
+	}
+	if e := tt.StaticEffects(); len(e) > 0 {
+		t.Errorf("static effects: %v", e)
+	}
+}
+
+func TestLaunchViewAndOpenFolder(t *testing.T) {
+	u, _ := newTestUI(t)
+	w := newWindowState(u, nil, 1)
+	tt := ui.NewTester(func() { w.view() }, 960, 640)
+	if !tt.HasText("VEDA") {
+		t.Fatalf("launch brand missing, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("打开一个工作区") {
+		t.Fatalf("launch title missing, texts=%v", tt.Texts())
+	}
+	assertClean(t, tt)
+
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "note.md"), "# Note")
+	writeFile(t, filepath.Join(root, "sub", "deep.txt"), "deep")
+	u.pickFolder = func(*mygo.Window) (*model.OpenTarget, error) {
+		return &model.OpenTarget{Kind: "directory", Path: root}, nil
+	}
+	if err := tt.Click("打开文件夹"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("note.md") {
+		t.Fatalf("tree missing note.md, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("sub") {
+		t.Fatalf("tree missing sub, texts=%v", tt.Texts())
+	}
+	// 展开目录。
+	if err := tt.Click("sub"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("deep.txt") {
+		t.Fatalf("expanded tree missing deep.txt, texts=%v", tt.Texts())
+	}
+	assertClean(t, tt)
+}
+
+func TestSingleFileDocOpenReadonlyAndSave(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "note.md")
+	writeFile(t, file, "# Title\n\nHello")
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: file}, 1)
+	ws := w.workspace.Peek()
+	d := ws.tabs.docs[file]
+	if d == nil {
+		t.Fatal("doc not opened")
+	}
+	if !d.loaded.Peek() {
+		t.Fatal("doc should load synchronously in tester")
+	}
+	if d.editing.Peek() {
+		t.Fatal("autoReadonly should open document locked")
+	}
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	if !tt.HasText("note.md") {
+		t.Fatalf("header filename missing, texts=%v", tt.Texts())
+	}
+	assertClean(t, tt)
+	// 点击锁切换到编辑模式。
+	if err := tt.Click("🔒"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !d.editing.Peek() {
+		t.Fatal("clicking lock should enable editing")
+	}
+	if !tt.HasText("🔓") {
+		t.Fatalf("lock icon should change, texts=%v", tt.Texts())
+	}
+	// 模拟编辑并直接保存（自动保存定时器在真实窗口中生效）。
+	d.doc.InsertText(" world")
+	d.markDirty()
+	if err := d.SaveNow(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(raw); got != "# Title\n\nHello world" {
+		t.Fatalf("saved markdown = %q", got)
+	}
+	assertClean(t, tt)
+}
+
+func TestTreeInlineRenameCreateDelete(t *testing.T) {
+	u, _ := newTestUI(t)
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.md"), "a")
+	w := newWindowState(u, &model.OpenTarget{Kind: "directory", Path: root}, 1)
+	tt := ui.NewTester(func() { w.view() }, 1100, 760)
+	if !tt.HasText("a.md") {
+		t.Fatalf("missing a.md, texts=%v", tt.Texts())
+	}
+	tree := w.workspace.Peek().tree
+	// 重命名。
+	tree.startRename(model.FileEntry{Name: "a.md", Path: filepath.Join(root, "a.md")})
+	tree.renameName.Set("b.md")
+	tree.commitRename(filepath.Join(root, "a.md"))
+	tt.Frame()
+	if _, err := os.Stat(filepath.Join(root, "b.md")); err != nil {
+		t.Fatalf("rename failed: %v", err)
+	}
+	if !tt.HasText("b.md") {
+		t.Fatalf("tree did not refresh after rename, texts=%v", tt.Texts())
+	}
+	// 新建文件并自动打开标签。
+	tree.startCreate(root, "document")
+	tree.createName.Set("new.md")
+	tree.commitCreate(root, "document")
+	tt.Frame()
+	if _, err := os.Stat(filepath.Join(root, "new.md")); err != nil {
+		t.Fatalf("create failed: %v", err)
+	}
+	if !tt.HasText("new.md") {
+		t.Fatalf("new.md missing from UI, texts=%v", tt.Texts())
+	}
+	// 删除确认弹窗。
+	entry, _ := u.App.Stat(filepath.Join(root, "a.md"))
+	_ = entry
+	target := model.FileEntry{Name: "b.md", Path: filepath.Join(root, "b.md")}
+	tree.deleteTarget.Set(&target)
+	tt.Frame()
+	if !tt.HasText("删除文件") {
+		t.Fatalf("delete dialog missing, texts=%v", tt.Texts())
+	}
+	if err := tt.Click("永久删除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, err := os.Stat(target.Path); !os.IsNotExist(err) {
+		t.Fatalf("file should be deleted, err=%v", err)
+	}
+	assertClean(t, tt)
+}
+
+func TestHTMLPreviewLifecycleLazyRetainDestroy(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	html1 := filepath.Join(dir, "one.html")
+	html2 := filepath.Join(dir, "two.html")
+	writeFile(t, html1, "<html><body>one</body></html>")
+	writeFile(t, html2, "<html><body>two</body></html>")
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: html1}, 1)
+	ws := w.workspace.Peek()
+	ws.tabs.openFile(html2) // 活动标签为 two.html
+
+	created := 0
+	destroyed := 0
+	w.newWebView = func(rawURL, token string) (ui.NativeWebView, func(), error) {
+		created++
+		return &ui.TestWebView{}, func() { destroyed++ }, nil
+	}
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	tt.Frame()
+	if created != 1 {
+		t.Fatalf("only active HTML tab should create a webview, created=%d", created)
+	}
+	if destroyed != 0 {
+		t.Fatalf("no webview should be destroyed yet, destroyed=%d", destroyed)
+	}
+
+	// 切换到第一个 HTML 标签：懒创建第二个 WebView。
+	ws.tabs.activate(html1)
+	tt.Frame()
+	if created != 2 {
+		t.Fatalf("activating second HTML tab should create it, created=%d", created)
+	}
+	if destroyed != 0 {
+		t.Fatalf("switching tabs must keep webviews, destroyed=%d", destroyed)
+	}
+
+	// 切到源码视图：隐藏 WebView，不销毁。
+	if err := tt.Click("查看源码"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if destroyed != 0 || created != 2 {
+		t.Fatalf("source mode must retain webview, created=%d destroyed=%d", created, destroyed)
+	}
+	if !tt.HasText("one.html") {
+		t.Fatalf("doc header missing after source toggle, texts=%v", tt.Texts())
+	}
+
+	// 关闭第一个 HTML 标签：只销毁它自己的 WebView。
+	if !ws.tabs.closeTab(html1) {
+		t.Fatal("close tab failed")
+	}
+	tt.Frame()
+	if destroyed != 1 {
+		t.Fatalf("closing HTML tab should destroy its webview, destroyed=%d", destroyed)
+	}
+	// 关闭最后一个 HTML 标签：全部销毁。
+	ws.tabs.closeTab(html2)
+	tt.Frame()
+	if destroyed != 2 {
+		t.Fatalf("closing last HTML tab should destroy its webview, destroyed=%d", destroyed)
+	}
+	if ws.tabs.active.Peek() != "" {
+		t.Fatalf("active tab should be empty, got %q", ws.tabs.active.Peek())
+	}
+}
+
+func TestMarkdownRoundTripPreservesUnsupportedContent(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		keep  []string
+	}{
+		{
+			name:  "common",
+			input: "# Title\n\nParagraph with **bold**, *italic*, ~~strike~~, `code` and [link](https://example.com).\n\n- Item\n- [x] Done\n\n> Quote\n\n```go\nfmt.Println(\"hi\")\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n",
+			keep:  []string{"# Title", "**bold**", "*italic*", "~~strike~~", "`code`", "[link](https://example.com)", "- Item", "- [x] Done", "> Quote", "```go", "fmt.Println(\"hi\")", "| A | B |", "| 1 | 2 |"},
+		},
+		{
+			name:  "image-metadata",
+			input: "![pic](../.assets/pic.png?with=240&height=120&align=center#frag)\n",
+			keep:  []string{"![pic](../.assets/pic.png?with=240&height=120&align=center#frag)"},
+		},
+		{
+			name:  "unsupported-kept-as-text",
+			input: "$$\nE = mc^2\n$$\n\n---\n\n```mermaid\ngraph TD\nA-->B\n```\n\n> [!NOTE]\n> callout body\n\n[^1]: footnote text\n",
+			keep:  []string{"E = mc^2", "graph TD", "A-->B", "callout body", "footnote text"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text := richtext.ParseMarkdown(tc.input)
+			out := text.Markdown()
+			for _, want := range tc.keep {
+				if !strings.Contains(out, want) {
+					t.Errorf("roundtrip lost %q\noutput:\n%s", want, out)
+				}
+			}
+			// 再解析一次不应丢失内容。
+			out2 := richtext.ParseMarkdown(out).Markdown()
+			for _, want := range tc.keep {
+				if !strings.Contains(out2, want) {
+					t.Errorf("second roundtrip lost %q\noutput:\n%s", want, out2)
+				}
+			}
+		})
+	}
+	// 验证 --- 至少不丢失分隔线语义（不被吞掉）。
+	out := richtext.ParseMarkdown("a\n\n---\n\nb\n").Markdown()
+	if !strings.Contains(out, "a") || !strings.Contains(out, "b") {
+		t.Fatalf("content lost around hr: %q", out)
+	}
+}
+
+func TestFindAndHighlight(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "note.md")
+	writeFile(t, file, "# Title\n\nAlpha beta alpha\nSecond alpha\n")
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: file}, 1)
+	d := w.workspace.Peek().tabs.docs[file]
+	d.startFind()
+	d.find.query.Set("alpha")
+	d.find.compute()
+	if got := d.find.count.Peek(); got != 3 {
+		t.Fatalf("case-insensitive matches = %d, want 3", got)
+	}
+	if d.find.current.Peek() != 0 {
+		t.Fatalf("current match = %d", d.find.current.Peek())
+	}
+	a, z := d.doc.Selection()
+	if a == z || a < 0 {
+		t.Fatalf("selection not set: %d,%d", a, z)
+	}
+	if d.highlightPara.Peek() < 0 {
+		t.Fatal("highlight paragraph not set")
+	}
+	// 大小写敏感。
+	d.find.caseSensitive.Set(true)
+	d.find.compute()
+	if got := d.find.count.Peek(); got != 2 {
+		t.Fatalf("case-sensitive matches = %d, want 2", got)
+	}
+	// 高亮 span 拆分。
+	// 高亮 span 拆分（使用命中所在段落的完整可见文本，包含软换行）。
+	paraText := ""
+	ord := 0
+	for _, par := range d.doc.Text().Paragraphs() {
+		if ord == d.highlightPara.Peek() {
+			for _, run := range par.Runs {
+				paraText += run.Text
+			}
+		}
+		ord++
+	}
+	spans := d.spansForEditor(d.highlightPara.Peek(), richtext.ParagraphStyle{}, []ui.Span{{Text: paraText}})
+	var joined strings.Builder
+	for _, sp := range spans {
+		joined.WriteString(sp.Text)
+	}
+	if joined.String() != paraText {
+		t.Fatalf("spans text changed: %q", joined.String())
+	}
+	if len(spans) == 1 {
+		t.Fatalf("expected highlight to split spans, got %+v", spans)
+	}
+	// 正则错误提示。
+	d.find.useRegex.Set(true)
+	d.find.query.Set("[")
+	d.find.compute()
+	if d.find.err.Peek() == "" && d.find.count.Peek() != 0 {
+		t.Fatalf("invalid regex should report error, count=%d", d.find.count.Peek())
+	}
+	// 视图挂载不产生未跟踪读取。
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	tt.Frame()
+	assertClean(t, tt)
+}
+
+func TestCodeHighlightSpans(t *testing.T) {
+	spans := []ui.Span{{Text: "package main // hi"}}
+	out := highlightCodeSpans("go", spans)
+	var joined strings.Builder
+	for _, sp := range out {
+		joined.WriteString(sp.Text)
+	}
+	if joined.String() != "package main // hi" {
+		t.Fatalf("text changed: %q", joined.String())
+	}
+	if len(out) < 2 {
+		t.Fatalf("expected multiple highlighted spans, got %+v", out)
+	}
+	// 未知语言原样返回。
+	plain := highlightCodeSpans("unknownlang", spans)
+	if len(plain) != 1 || plain[0].Text != spans[0].Text {
+		t.Fatalf("unknown language should pass through: %+v", plain)
+	}
+}
+
+func TestSettingsDialogAndPersistence(t *testing.T) {
+	u, a := newTestUI(t)
+	w := newWindowState(u, nil, 1)
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	if err := tt.Click("⚙"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("通用") {
+		t.Fatalf("settings nav missing, texts=%v", tt.Texts())
+	}
+	assertClean(t, tt)
+	// 修改最大标签数并持久化。
+	before := w.settingsDraft.Peek().General.MaxDocTabs
+	if err := tt.Click("+"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := w.settingsDraft.Peek().General.MaxDocTabs; got != before+1 {
+		t.Fatalf("maxDocTabs = %d, want %d", got, before+1)
+	}
+	w.updateDraft(func(s *model.AppSettings) {
+		s.General.Theme = "dark"
+		s.Markdown.EditorWidth = "60%"
+	})
+	w.flushSettingsSave()
+	if err := w.settingsErr.Peek(); err != "" {
+		t.Fatalf("save failed: %s", err)
+	}
+	loaded, err := a.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.General.Theme != "dark" || loaded.Markdown.EditorWidth != "60%" || loaded.General.MaxDocTabs != before+1 {
+		t.Fatalf("persisted settings: %+v", loaded)
+	}
+	if u.Settings().Peek().General.Theme != "dark" {
+		t.Fatal("shared settings signal not updated")
+	}
+	// 切到快捷键页面。
+	w.settingsPage.Set(3)
+	tt.Frame()
+	if !tt.HasText("搜索当前文件") {
+		t.Fatalf("shortcut page missing, texts=%v", tt.Texts())
+	}
+	assertClean(t, tt)
+	// 解析与匹配辅助。
+	ks := parseShortcut("Mod+Shift+F")
+	if ks.IsZero() || ks.Key != ui.KeyF || ks.Mods&ui.Shift == 0 {
+		t.Fatalf("parseShortcut: %+v", ks)
+	}
+	if !shortcutMatches("Mod+Shift+F", ui.KeyEvent{Key: ui.KeyF, Mods: ks.Mods}) {
+		t.Fatal("shortcut should match")
+	}
+	if shortcutMatches("Mod+Shift+F", ui.KeyEvent{Key: ui.KeyF, Mods: ui.Cmd}) {
+		t.Fatal("shortcut should not match without Shift")
+	}
+	if parseShortcut("").IsZero() == false {
+		t.Fatal("empty shortcut should be zero")
+	}
+}
+
+func TestWorkspaceSearchAndJump(t *testing.T) {
+	u, _ := newTestUI(t)
+	root := t.TempDir()
+	fileA := filepath.Join(root, "notes", "a.md")
+	writeFile(t, fileA, "# Alpha\n\nhello world\n")
+	writeFile(t, filepath.Join(root, "b.txt"), "nothing here")
+	w := newWindowState(u, &model.OpenTarget{Kind: "directory", Path: root}, 1)
+	ws := w.workspace.Peek()
+	ws.search.open.Set(true)
+	ws.search.query.Set("hello")
+	ws.search.startSearch()
+	tt := ui.NewTester(func() { w.view() }, 1100, 760)
+	tt.Frame()
+	if res := ws.search.result.Peek(); res == nil || len(res.Files) != 1 {
+		t.Fatalf("search result = %+v", res)
+	}
+	items := ws.search.items()
+	if len(items) != 1 || items[0].Path != fileA {
+		t.Fatalf("items = %+v", items)
+	}
+	if !tt.HasText("a.md") {
+		t.Fatalf("search dialog missing result row, texts=%v", tt.Texts())
+	}
+	ws.search.jump(items[0])
+	tt.Frame()
+	if ws.tabs.active.Peek() != fileA {
+		t.Fatalf("jump should activate target doc, got %q", ws.tabs.active.Peek())
+	}
+	d := ws.tabs.docs[fileA]
+	if d == nil || !d.loaded.Peek() {
+		t.Fatal("jumped doc not loaded")
+	}
+	if d.highlightPara.Peek() < 0 {
+		t.Fatal("jumped doc should reveal/highlight match")
+	}
+	assertClean(t, tt)
+}
+
+func TestFileDropCopyAskAndTreeRefresh(t *testing.T) {
+	u, a := newTestUI(t)
+	root := t.TempDir()
+	w := newWindowState(u, &model.OpenTarget{Kind: "directory", Path: root}, 1)
+	ws := w.workspace.Peek()
+	src := t.TempDir()
+	file1 := filepath.Join(src, "dropped.md")
+	writeFile(t, file1, "# dropped")
+	settings, _ := a.Settings()
+	settings.General.DragDropMode = model.DragDropCopy
+	if _, err := a.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	tt := ui.NewTester(func() { w.view() }, 1100, 760)
+	w.handleDroppedFiles([]string{file1}, root)
+	tt.Frame()
+	dst := filepath.Join(root, "dropped.md")
+	if _, err := os.Stat(dst); err != nil {
+		t.Fatalf("drop copy failed: %v", err)
+	}
+	if !tt.HasText("dropped.md") {
+		t.Fatalf("tree did not show dropped file, texts=%v", tt.Texts())
+	}
+	if ws.tabs.active.Peek() != dst {
+		t.Fatalf("first imported file should open, active=%q", ws.tabs.active.Peek())
+	}
+
+	// ask 模式弹出选择框。
+	file2 := filepath.Join(src, "asked.md")
+	writeFile(t, file2, "# asked")
+	settings.General.DragDropMode = model.DragDropAsk
+	if _, err := a.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	w.handleDroppedFiles([]string{file2}, root)
+	tt.Frame()
+	if !tt.HasText("导入文件到工作区") {
+		t.Fatalf("ask dialog missing, texts=%v", tt.Texts())
+	}
+	if err := tt.Click("复制到工作区"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, err := os.Stat(filepath.Join(root, "asked.md")); err != nil {
+		t.Fatalf("ask copy failed: %v", err)
+	}
+	assertClean(t, tt)
+}
+
+func TestProjectPickerUsesWorkspaceList(t *testing.T) {
+	u, a := newTestUI(t)
+	base := t.TempDir()
+	project := filepath.Join(base, "ProjectA")
+	writeFile(t, filepath.Join(project, "readme.md"), "# hi")
+	if _, err := a.RegisterWorkspace(project); err != nil {
+		t.Fatal(err)
+	}
+	w := newWindowState(u, nil, 1)
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	w.openProjectPicker()
+	tt.Frame()
+	if !tt.HasText("ProjectA") {
+		t.Fatalf("project picker missing workspace, texts=%v", tt.Texts())
+	}
+	if err := tt.Click("ProjectA"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	ws := w.workspace.Peek()
+	if ws == nil || ws.target.Kind != "directory" || ws.target.Path != project {
+		t.Fatalf("workspace not opened: %+v", ws)
+	}
+	if !tt.HasText("readme.md") {
+		t.Fatalf("tree missing file after project open, texts=%v", tt.Texts())
+	}
+	assertClean(t, tt)
+}
+
+func TestInsertLocalImageAndHydrateMetadata(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	docPath := filepath.Join(dir, "note.md")
+	writeFile(t, docPath, "")
+	// 构造一个最小的合法 PNG。
+	png := []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 'I', 'D', 'A', 'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 'I', 'E', 'N', 'D', 0xae, 0x42, 0x60, 0x82}
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: docPath}, 1)
+	d := w.workspace.Peek().tabs.docs[docPath]
+	d.setEditing(true)
+	d.insertLocalImage("pic.png", png)
+	if r, err := os.Stat(filepath.Join(dir, "note.assets", "pic.png")); err != nil || r.IsDir() {
+		t.Fatalf("asset not written: %v", err)
+	}
+	if err := d.SaveNow(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(docPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "![pic.png](note.assets/pic.png)") {
+		t.Fatalf("markdown missing image link: %q", string(raw))
+	}
+
+	// 重新打开带元数据的图片：保留 URL，解析尺寸与对齐。
+	mdPath := filepath.Join(dir, "meta.md")
+	writeFile(t, mdPath, "![pic](note.assets/pic.png?with=120&height=80&align=center#frag)\n")
+	w2 := newWindowState(u, &model.OpenTarget{Kind: "file", Path: mdPath}, 2)
+	d2 := w2.workspace.Peek().tabs.docs[mdPath]
+	if d2 == nil || !d2.loaded.Peek() {
+		t.Fatal("meta doc not loaded")
+	}
+	found := false
+	ord := 0
+	for _, par := range d2.doc.Text().Paragraphs() {
+		if ord == 0 && par.Style.Align != richtext.AlignCenter {
+			t.Fatalf("align = %v, want center", par.Style.Align)
+		}
+		for _, run := range par.Runs {
+			if at := run.Attributes.Attachment; at != nil {
+				found = true
+				if at.URL != "note.assets/pic.png?with=120&height=80&align=center#frag" {
+					t.Fatalf("attachment URL = %q", at.URL)
+				}
+				if at.Width != 120 || at.Height != 80 {
+					t.Fatalf("attachment size = %vx%v", at.Width, at.Height)
+				}
+				if at.Image == nil {
+					t.Fatal("local attachment image was not decoded")
+				}
+			}
+		}
+		ord++
+	}
+	if !found {
+		t.Fatal("attachment not found after parsing markdown")
+	}
+	if out := d2.doc.Text().Markdown(); !strings.Contains(out, "with=120&height=80&align=center#frag") {
+		t.Fatalf("roundtrip lost metadata: %q", out)
+	}
+}
+
+func TestUpdateConfigAndAboutPage(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "mygo.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Name             string `json:"name"`
+		Slug             string `json:"slug"`
+		Identifier       string `json:"identifier"`
+		Version          string `json:"version"`
+		Icon             string `json:"icon"`
+		FileAssociations []struct {
+			Ext      []string `json:"ext"`
+			Name     string   `json:"name"`
+			MimeType string   `json:"mimeType"`
+			Role     string   `json:"role"`
+		} `json:"fileAssociations"`
+		MacOS struct {
+			MinimumSystemVersion string `json:"minimumSystemVersion"`
+		} `json:"macos"`
+		Updates struct {
+			PublicKey string `json:"publicKey"`
+			GitHub    string `json:"github"`
+			TagPrefix string `json:"tagPrefix"`
+			Changelog string `json:"changelog"`
+			Deltas    int    `json:"deltas"`
+		} `json:"updates"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Name != "Veda" || cfg.Identifier != "com.jiangling.veda" || cfg.Slug != "veda" || cfg.Version == "" {
+		t.Fatalf("unexpected app config: %+v", cfg)
+	}
+	if cfg.Icon != "resources/icon.png" {
+		t.Fatalf("icon = %q", cfg.Icon)
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", cfg.Icon)); err != nil {
+		t.Fatalf("icon missing: %v", err)
+	}
+	if cfg.MacOS.MinimumSystemVersion != "13.0" {
+		t.Fatalf("macOS min = %q", cfg.MacOS.MinimumSystemVersion)
+	}
+	if len(cfg.FileAssociations) < 2 {
+		t.Fatalf("file associations = %+v", cfg.FileAssociations)
+	}
+	exts := map[string]bool{}
+	for _, fa := range cfg.FileAssociations {
+		if fa.Role != "Editor" || fa.Name == "" || fa.MimeType == "" {
+			t.Fatalf("invalid association: %+v", fa)
+		}
+		for _, ext := range fa.Ext {
+			exts["."+ext] = true
+		}
+	}
+	for _, ext := range app.AssociatedFileExtensions {
+		if !exts[ext] {
+			t.Fatalf("association missing %s (have %v)", ext, exts)
+		}
+	}
+	if cfg.Updates.GitHub != "JiangL1011/Veda" || cfg.Updates.TagPrefix != "v" || cfg.Updates.Changelog != "CHANGELOG.md" {
+		t.Fatalf("updates config: %+v", cfg.Updates)
+	}
+	pub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cfg.Updates.PublicKey))
+	if err != nil || len(pub) != 32 {
+		t.Fatalf("invalid ed25519 public key: len=%d err=%v", len(pub), err)
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", "CHANGELOG.md")); err != nil {
+		t.Fatalf("changelog missing: %v", err)
+	}
+
+	// 更新器包装在未安装插件时也安全返回。
+	if v := availableVersion(); v != "" {
+		t.Fatalf("availableVersion without plugin = %q", v)
+	}
+	if !lastCheck().IsZero() {
+		t.Fatal("lastCheck without plugin should be zero")
+	}
+
+	// 关于页渲染版本与平台。
+	u, _ := newTestUI(t)
+	w := newWindowState(u, nil, 1)
+	w.openSettings(4)
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	tt.Frame()
+	if !tt.HasText("1.2.3") {
+		t.Fatalf("about page missing version, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("关于") {
+		t.Fatalf("about page missing title, texts=%v", tt.Texts())
+	}
+	assertClean(t, tt)
+}
+
+func TestTreeMoveEntryRewritesTabsAndPaths(t *testing.T) {
+	u, _ := newTestUI(t)
+	root := t.TempDir()
+	file := filepath.Join(root, "note.md")
+	writeFile(t, file, "# Title\n\nBody")
+	sub := filepath.Join(root, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := newWindowState(u, &model.OpenTarget{Kind: "directory", Path: root}, 1)
+	ws := w.workspace.Peek()
+	ws.tabs.openFile(file)
+	d := ws.tabs.docs[file]
+	if d == nil {
+		t.Fatal("doc missing")
+	}
+	tt := ui.NewTester(func() { w.view() }, 1100, 760)
+	tt.Frame()
+	tree := ws.tree
+	tree.moveEntry(file, sub)
+	tt.Frame()
+	moved := filepath.Join(sub, "note.md")
+	if _, err := os.Stat(moved); err != nil {
+		t.Fatalf("move failed: %v", err)
+	}
+	if ws.tabs.active.Peek() != moved {
+		t.Fatalf("active tab path = %q, want %q", ws.tabs.active.Peek(), moved)
+	}
+	if _, ok := ws.tabs.docs[moved]; !ok {
+		t.Fatalf("docs keys not rewritten: %v", len(ws.tabs.docs))
+	}
+	if d.path != moved {
+		t.Fatalf("doc path = %q", d.path)
+	}
+	assertClean(t, tt)
+}
+
+func TestTabsReorderAndMaxTabsPrune(t *testing.T) {
+	u, a := newTestUI(t)
+	s, _ := a.Settings()
+	s.General.MaxDocTabs = 2
+	if _, err := a.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	u.settings.Set(s)
+	root := t.TempDir()
+	files := []string{filepath.Join(root, "a.md"), filepath.Join(root, "b.md"), filepath.Join(root, "c.md")}
+	for _, f := range files {
+		writeFile(t, f, "x")
+	}
+	w := newWindowState(u, &model.OpenTarget{Kind: "directory", Path: root}, 1)
+	ws := w.workspace.Peek()
+	ws.tabs.openFile(files[0])
+	ws.tabs.openFile(files[1])
+	ws.tabs.openFile(files[2])
+	// 上限 2：最久未用的 a.md 应被淘汰，当前 c.md 保留。
+	if got := ws.tabs.order.Peek(); len(got) != 2 || got[0] != files[1] || got[1] != files[2] {
+		t.Fatalf("order after prune = %v", got)
+	}
+	if _, ok := ws.tabs.docs[files[0]]; ok {
+		t.Fatal("oldest tab should be dropped")
+	}
+	// 拖拽排序：把 c 移到 b 前面。
+	ws.tabs.moveTabBefore(files[2], files[1])
+	if got := ws.tabs.order.Peek(); len(got) != 2 || got[0] != files[2] || got[1] != files[1] {
+		t.Fatalf("order after move = %v", got)
+	}
+}
+
+func TestWindowDisposeStopsSearchAndPreview(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	html := filepath.Join(dir, "p.html")
+	writeFile(t, html, "<html><body>hi</body></html>")
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: html}, 1)
+	destroyed := 0
+	w.newWebView = func(rawURL, token string) (ui.NativeWebView, func(), error) {
+		return &ui.TestWebView{}, func() { destroyed++ }, nil
+	}
+	tt := ui.NewTester(func() { w.view() }, 900, 600)
+	tt.Frame()
+	w.dispose()
+	if destroyed != 1 {
+		t.Fatalf("dispose should destroy preview webview, destroyed=%d", destroyed)
+	}
+	// 再次 dispose 应幂等。
+	w.dispose()
+	if destroyed != 1 {
+		t.Fatalf("second dispose should be idempotent, destroyed=%d", destroyed)
+	}
+}

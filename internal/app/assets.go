@@ -1,10 +1,10 @@
 package app
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,7 +13,6 @@ import (
 
 	"veda/internal/files"
 	"veda/internal/model"
-	"veda/internal/store"
 )
 
 const maxImportedAssetBytes = 32 << 20
@@ -102,37 +101,44 @@ func uniqueAssetFile(dir, name string) (*os.File, string, error) {
 	return nil, "", errors.New("无法生成唯一资源名称")
 }
 
-func (s *AppService) assetDirectory(workspacePath string) (string, error) {
-	bundle, err := s.store.Settings.LoadBundle(workspacePath)
-	if err != nil {
-		return "", err
-	}
-	base := workspacePath
-	settings := bundle.Workspace
-	if workspacePath == "" {
-		base, err = store.DataDir()
-		settings = bundle.Global
+// AssetDirectory 计算文档对应的固定资源目录：
+//   - 工作区窗口（workspacePath 非空）：<workspace>/.assets
+//   - 单文件窗口（workspacePath 为空）：<文档所在目录>/<文档名去扩展名>.assets
+func (a *App) AssetDirectory(workspacePath, docPath string) (string, error) {
+	if strings.TrimSpace(workspacePath) != "" {
+		base, err := filepath.Abs(workspacePath)
 		if err != nil {
 			return "", err
 		}
+		dir := filepath.Join(base, ".assets")
+		if !files.IsSameOrInside(base, dir) && dir != base {
+			return "", errors.New("资源目录必须位于工作区内")
+		}
+		return dir, nil
 	}
-	dir := filepath.Join(base, store.NormalizeResourceDirectory(settings.General.ResourceDirectory))
-	baseAbs, err := filepath.Abs(base)
+	if strings.TrimSpace(docPath) == "" {
+		return "", errors.New("缺少文档路径")
+	}
+	docAbs, err := filepath.Abs(docPath)
 	if err != nil {
 		return "", err
 	}
-	dirAbs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", err
+	docDir := filepath.Dir(docAbs)
+	base := filepath.Base(docAbs)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if stem == "" {
+		stem = base
 	}
-	rel, err := filepath.Rel(baseAbs, dirAbs)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return "", errors.New("资源目录必须位于配置根目录内")
+	dir := filepath.Join(docDir, stem+".assets")
+	if !files.IsSameOrInside(docDir, dir) && dir != docDir {
+		return "", errors.New("资源目录必须位于文档目录内")
 	}
-	return dirAbs, nil
+	return dir, nil
 }
 
-func (s *AppService) saveAsset(workspacePath, name, contentType string, data []byte) (*model.ImportedAsset, error) {
+// SaveAsset 保存图片资源并以 []byte 直接写入，返回 Markdown 中应使用的相对路径。
+// workspacePath 是目录窗口的工作区根，单文件窗口传空字符串；docPath 是当前文档。
+func (a *App) SaveAsset(workspacePath, docPath, name, contentType string, data []byte) (*model.ImportedAsset, error) {
 	if len(data) == 0 {
 		return nil, errors.New("图片内容为空")
 	}
@@ -143,7 +149,7 @@ func (s *AppService) saveAsset(workspacePath, name, contentType string, data []b
 	if err != nil {
 		return nil, err
 	}
-	dir, err := s.assetDirectory(workspacePath)
+	dir, err := a.AssetDirectory(workspacePath, docPath)
 	if err != nil {
 		return nil, err
 	}
@@ -169,25 +175,112 @@ func (s *AppService) saveAsset(workspacePath, name, contentType string, data []b
 		return nil, err
 	}
 	ok = true
-	s.allow(full)
-	_, _ = store.EnsureFileID(full)
-	markdownPath := full
-	if workspacePath != "" {
-		if rel, relErr := filepath.Rel(workspacePath, full); relErr == nil {
-			markdownPath = rel
+	a.Allow(full)
+	fromDir := ""
+	if strings.TrimSpace(docPath) != "" {
+		abs, err := filepath.Abs(docPath)
+		if err == nil {
+			fromDir = filepath.Dir(abs)
 		}
+	}
+	if fromDir == "" {
+		if strings.TrimSpace(workspacePath) != "" {
+			fromDir, _ = filepath.Abs(workspacePath)
+		} else {
+			fromDir = filepath.Dir(full)
+		}
+	}
+	markdownPath := full
+	if rel, relErr := filepath.Rel(fromDir, full); relErr == nil {
+		markdownPath = rel
 	}
 	return &model.ImportedAsset{Name: savedName, Path: full, MarkdownPath: filepath.ToSlash(markdownPath)}, nil
 }
 
-// ImportImageData 保存以 base64 编码传入的本地图片或粘贴图片。
-func (s *AppService) ImportImageData(workspacePath, name, contentType, encoded string) (*model.ImportedAsset, error) {
-	if comma := strings.IndexByte(encoded, ','); comma >= 0 && strings.Contains(encoded[:comma], "base64") {
-		encoded = encoded[comma+1:]
+// stripURLMeta 去掉 Markdown 图片地址里的 ?query 与 #hash 元数据，用于定位磁盘上的文件。
+func stripURLMeta(src string) string {
+	if i := strings.IndexAny(src, "?#"); i >= 0 {
+		src = src[:i]
 	}
-	data, err := base64.StdEncoding.DecodeString(encoded)
+	return src
+}
+
+// ResolveImagePath 解析文档里的图片相对路径并返回本地绝对路径。
+func (a *App) ResolveImagePath(workspacePath, fromDir, src string) (string, error) {
+	src = strings.TrimSpace(src)
+	if src == "" {
+		return "", errors.New("空路径")
+	}
+	if decoded, err := url.PathUnescape(src); err == nil {
+		src = decoded
+	}
+	src = filepath.FromSlash(stripURLMeta(src))
+	if filepath.IsAbs(src) {
+		return filepath.Clean(src), nil
+	}
+
+	direct := filepath.Clean(filepath.Join(fromDir, src))
+	if existingFile(direct) {
+		return direct, nil
+	}
+	if strings.TrimSpace(workspacePath) != "" {
+		root, err := filepath.Abs(workspacePath)
+		if err == nil {
+			candidate := filepath.Clean(filepath.Join(root, src))
+			if existingFile(candidate) {
+				return candidate, nil
+			}
+		}
+		return direct, nil
+	}
+	// 兼容旧文档：单文件模式下沿父目录查找 assets/ 下的同名资源。
+	if rel, err := filepath.Rel("assets", src); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		current, err := filepath.Abs(fromDir)
+		if err == nil {
+			for {
+				candidate := filepath.Join(current, "assets", rel)
+				if existingFile(candidate) {
+					return candidate, nil
+				}
+				parent := filepath.Dir(current)
+				if parent == current {
+					break
+				}
+				current = parent
+			}
+		}
+	}
+	return direct, nil
+}
+
+func existingFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+// ReadMedia 读取图片/SVG/视频文件字节与 MIME 类型。
+func (a *App) ReadMedia(path string) ([]byte, string, error) {
+	abs, err := filepath.Abs(path)
 	if err != nil {
-		return nil, errors.New("无法读取图片数据")
+		return nil, "", err
 	}
-	return s.saveAsset(workspacePath, name, contentType, data)
+	kind := files.Classify(abs, false)
+	if kind != files.KindImage && kind != files.KindSVG && kind != files.KindVideo {
+		return nil, "", errors.New("不支持的媒体类型")
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, "", err
+	}
+	if info.IsDir() {
+		return nil, "", errors.New("不能读取目录")
+	}
+	if info.Size() > 512<<20 {
+		return nil, "", errors.New("媒体文件过大")
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, files.MimeForExt(abs), nil
 }

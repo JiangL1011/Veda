@@ -1,165 +1,122 @@
 package app
 
 import (
-	"encoding/base64"
 	"os"
 	"path/filepath"
 	"testing"
-	"veda/internal/files"
-	"veda/internal/store"
 )
 
-func TestImportImageDataUsesWorkspaceAssetsAndUniqueNames(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+func TestSaveAssetInWorkspaceUsesDotAssetsAndRelativePath(t *testing.T) {
+	a := newTestApp(t)
 	workspace := t.TempDir()
-	documentDir := filepath.Join(workspace, "notes")
-	if err := os.MkdirAll(documentDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	document := filepath.Join(documentDir, "note.md")
-	if err := os.WriteFile(document, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	docs := filepath.Join(workspace, "docs", "daily")
+	doc := filepath.Join(docs, "note.md")
+	writeFile(t, doc, "")
+	png := []byte("\x89PNG\r\n\x1a\nimage")
 
-	service := newTestService(t)
-	encoded := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nimage"))
-	first, err := service.ImportImageData(workspace, "pic.png", "image/png", encoded)
+	first, err := a.SaveAsset(workspace, doc, "pic.png", "image/png", png)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := service.ImportImageData(workspace, "pic.png", "image/png", encoded)
+	second, err := a.SaveAsset(workspace, doc, "pic.png", "image/png", png)
 	if err != nil {
 		t.Fatal(err)
 	}
-	third, err := service.ImportImageData(workspace, "pic(1).png", "image/png", encoded)
-	if err != nil {
-		t.Fatal(err)
+	if first.Name != "pic.png" || second.Name != "pic(1).png" {
+		t.Fatalf("names: %q %q", first.Name, second.Name)
 	}
-	if first.Name != "pic.png" || second.Name != "pic(1).png" || third.Name != "pic(2).png" {
-		t.Fatalf("unexpected names: %q, %q, %q", first.Name, second.Name, third.Name)
+	if want := "../../.assets/pic.png"; first.MarkdownPath != want {
+		t.Fatalf("markdown path = %q, want %q", first.MarkdownPath, want)
 	}
-	if want := "assets/pic.png"; first.MarkdownPath != want {
-		t.Fatalf("markdown path = %q, want workspace-relative %q", first.MarkdownPath, want)
+	if want := filepath.Join(workspace, ".assets", "pic.png"); first.Path != want {
+		t.Fatalf("asset path = %q, want %q", first.Path, want)
 	}
-	if _, err := os.Stat(filepath.Join(workspace, "assets", "pic(1).png")); err != nil {
+	if _, err := os.Stat(first.Path); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestImportImageDataUsesConfiguredGlobalDirectory(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	service := newTestService(t)
-	settings := store.DefaultSettings()
-	settings.General.ResourceDirectory = "media/images"
-	if _, err := service.store.Settings.Save("global", "", settings); err != nil {
-		t.Fatal(err)
-	}
-	encoded := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nimage"))
-	asset, err := service.ImportImageData("", "clip", "image/png", encoded)
+func TestSaveAssetSingleFileUsesDocumentNamedAssetsDir(t *testing.T) {
+	a := newTestApp(t)
+	dir := t.TempDir()
+	doc := filepath.Join(dir, "foo.md")
+	writeFile(t, doc, "")
+	asset, err := a.SaveAsset("", doc, "clip", "image/png", []byte("\x89PNG\r\n\x1a\nimage"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := filepath.Join(home, ".veda", "media", "images", "clip.png")
-	if asset.Path != expected {
-		t.Fatalf("path = %q, want %q", asset.Path, expected)
+	if asset.MarkdownPath != "foo.assets/clip.png" {
+		t.Fatalf("markdown path = %q", asset.MarkdownPath)
 	}
-	if asset.MarkdownPath != filepath.ToSlash(expected) {
-		t.Fatalf("markdown path = %q, want %q", asset.MarkdownPath, filepath.ToSlash(expected))
-	}
-}
-
-func TestNormalizeResourceDirectoryRejectsEscapes(t *testing.T) {
-	for _, value := range []string{"", ".", "../assets", "foo/../../assets", "/tmp/assets"} {
-		if got := store.NormalizeResourceDirectory(value); got != "assets" {
-			t.Fatalf("store.NormalizeResourceDirectory(%q) = %q", value, got)
-		}
-	}
-	if got := store.NormalizeResourceDirectory("media/images"); got != filepath.Join("media", "images") {
-		t.Fatalf("nested resource directory = %q", got)
+	if want := filepath.Join(dir, "foo.assets", "clip.png"); asset.Path != want {
+		t.Fatalf("path = %q, want %q", asset.Path, want)
 	}
 }
 
-func TestReadDirCanExposeConfiguredHiddenResourceDirectory(t *testing.T) {
-	root := t.TempDir()
-	assets := filepath.Join(root, ".assets")
-	if err := os.MkdirAll(assets, 0o755); err != nil {
-		t.Fatal(err)
+func TestSaveAssetRejectsInvalidAndOversized(t *testing.T) {
+	a := newTestApp(t)
+	dir := t.TempDir()
+	doc := filepath.Join(dir, "foo.txt")
+	if _, err := a.SaveAsset("", doc, "bad.bin", "application/octet-stream", []byte("hello")); err == nil {
+		t.Fatal("non-image should be rejected")
 	}
-	if err := os.MkdirAll(filepath.Join(root, ".other"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	hidden, err := files.ReadDirEntries(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(hidden) != 0 {
-		t.Fatalf("hidden listing = %+v", hidden)
-	}
-	visible, err := files.ReadDirEntriesWithVisiblePath(root, assets)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(visible) != 1 || visible[0].Path != assets {
-		t.Fatalf("visible listing = %+v", visible)
+	if _, err := a.SaveAsset("", doc, "big.png", "image/png", make([]byte, maxImportedAssetBytes+1)); err == nil {
+		t.Fatal("oversized image should be rejected")
 	}
 }
 
-func TestResolveImagePathForWorkspaceAndSingleFile(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	service := newTestService(t)
-
+func TestResolveImagePathStripsMetadataAndSearches(t *testing.T) {
+	a := newTestApp(t)
 	workspace := t.TempDir()
-	noteDir := filepath.Join(workspace, "notes", "daily")
-	asset := filepath.Join(workspace, "assets", "pic.png")
-	if err := os.MkdirAll(noteDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(asset), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(asset, []byte("image"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, err := service.ResolveImagePath(workspace, noteDir, "assets/pic.png")
+	noteDir := filepath.Join(workspace, "notes")
+	asset := filepath.Join(workspace, ".assets", "pic.png")
+	writeFile(t, asset, "x")
+	writeFile(t, filepath.Join(workspace, "notes", "note.md"), "")
+
+	got, err := a.ResolveImagePath(workspace, noteDir, "../.assets/pic.png?with=120&align=center#frag")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != asset {
-		t.Fatalf("workspace image = %q, want %q", got, asset)
+		t.Fatalf("resolved = %q, want %q", got, asset)
 	}
 
+	// 工作区根相对路径也可找到。
+	got, err = a.ResolveImagePath(workspace, noteDir, ".assets/pic.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != asset {
+		t.Fatalf("root-relative resolved = %q", got)
+	}
+
+	// 单文件模式直接按文档相对路径解析。
 	project := t.TempDir()
-	singleDir := filepath.Join(project, "docs", "daily")
-	upwardAsset := filepath.Join(project, "assets", "nested", "pic.png")
-	if err := os.MkdirAll(singleDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(upwardAsset), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(upwardAsset, []byte("image"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, err = service.ResolveImagePath("", singleDir, "assets/nested/pic.png")
+	single := filepath.Join(project, "note.assets", "pic.png")
+	writeFile(t, single, "x")
+	got, err = a.ResolveImagePath("", filepath.Join(project, "docs"), "../note.assets/pic.png")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != upwardAsset {
-		t.Fatalf("single-file upward image = %q, want %q", got, upwardAsset)
+	if got != single {
+		t.Fatalf("single-file resolved = %q, want %q", got, single)
 	}
+}
 
-	fallback, err := service.ResolveImagePath("", singleDir, "assets/missing.png")
+func TestResolveImagePathLegacyUpwardAssets(t *testing.T) {
+	a := newTestApp(t)
+	project := t.TempDir()
+	asset := filepath.Join(project, "assets", "nested", "pic.png")
+	writeFile(t, asset, "x")
+	from := filepath.Join(project, "docs", "daily")
+	if err := os.MkdirAll(from, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.ResolveImagePath("", from, "assets/nested/pic.png")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantFallback := filepath.Join(home, ".veda", "assets", "missing.png")
-	if fallback != wantFallback {
-		t.Fatalf("single-file fallback = %q, want %q", fallback, wantFallback)
+	if got != asset {
+		t.Fatalf("upward legacy = %q, want %q", got, asset)
 	}
 }

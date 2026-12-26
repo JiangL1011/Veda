@@ -2,216 +2,155 @@ package store
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
+
+	"veda/internal/jsonutil"
 )
 
-const workspaceMapFileName = "workspace.json"
-
-type workspaceIndex struct {
-	Workspaces map[string]string `json:"workspaces"`
+// WorkspaceStore 读写 ~/.veda/workspace.json：只保存已知工作区路径列表。
+type WorkspaceStore struct {
+	mu sync.Mutex
 }
 
-var workspaceMu sync.Mutex
-
-func absWorkspaceDir(workspacePath string) (string, error) {
-	if strings.TrimSpace(workspacePath) == "" {
-		return "", errors.New("工作区路径必须是文件夹")
-	}
-	abs, err := filepath.Abs(workspacePath)
+func workspaceFilePath() (string, error) {
+	dir, err := DataDir()
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Stat(abs)
-	if err != nil {
-		return "", err
-	}
-	if !info.IsDir() {
-		return "", errors.New("工作区路径必须是文件夹")
-	}
-	return abs, nil
+	return filepath.Join(dir, workspaceFileName), nil
 }
 
-func workspaceMapPath() (string, error) {
-	dir, err := dataDir()
-	if err != nil {
-		return "", err
+func decodeWorkspacePaths(raw []byte) []string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return nil
 	}
-	return filepath.Join(dir, workspaceMapFileName), nil
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		return list
+	}
+	var wrapper struct {
+		Workspaces map[string]string `json:"workspaces"`
+	}
+	if err := json.Unmarshal(raw, &wrapper); err == nil && wrapper.Workspaces != nil {
+		out := make([]string, 0, len(wrapper.Workspaces))
+		for path := range wrapper.Workspaces {
+			out = append(out, path)
+		}
+		sort.Strings(out)
+		return out
+	}
+	// 兼容没有 workspaces 包装、直接以路径为 key 的旧 map 格式。
+	var plain map[string]any
+	if err := json.Unmarshal(raw, &plain); err == nil {
+		out := make([]string, 0, len(plain))
+		for path := range plain {
+			out = append(out, path)
+		}
+		sort.Strings(out)
+		return out
+	}
+	return nil
 }
 
-func loadWorkspaceIndexLocked() (*workspaceIndex, error) {
-	path, err := workspaceMapPath()
+func normalizeWorkspacePaths(paths []string, keepExisting bool) []string {
+	out := make([]string, 0, len(paths))
+	seen := map[string]struct{}{}
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			continue
+		}
+		if _, ok := seen[abs]; ok {
+			continue
+		}
+		if keepExisting {
+			info, err := os.Stat(abs)
+			if err != nil || !info.IsDir() {
+				continue
+			}
+		}
+		seen[abs] = struct{}{}
+		out = append(out, abs)
+	}
+	return out
+}
+
+func readWorkspacePathsLocked() ([]string, error) {
+	path, err := workspaceFilePath()
 	if err != nil {
 		return nil, err
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return &workspaceIndex{Workspaces: map[string]string{}}, nil
+			return nil, nil
 		}
 		return nil, err
 	}
-	var idx workspaceIndex
-	if len(bytesTrimSpace(raw)) == 0 {
-		return &workspaceIndex{Workspaces: map[string]string{}}, nil
-	}
-	if err := json.Unmarshal(raw, &idx); err != nil {
+	return decodeWorkspacePaths(raw), nil
+}
+
+// Load 返回仍然存在的已知工作区路径。
+func (s *WorkspaceStore) Load() ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	paths, err := readWorkspacePathsLocked()
+	if err != nil {
 		return nil, err
 	}
-	if idx.Workspaces == nil {
-		idx.Workspaces = map[string]string{}
-	}
-	return &idx, nil
+	return normalizeWorkspacePaths(paths, true), nil
 }
 
-func saveWorkspaceIndexLocked(idx *workspaceIndex) error {
-	if idx.Workspaces == nil {
-		idx.Workspaces = map[string]string{}
-	}
-	path, err := workspaceMapPath()
+// Add 把一个已存在的目录登记到工作区列表。
+func (s *WorkspaceStore) Add(path string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	abs, err := filepath.Abs(strings.TrimSpace(path))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return writeJSONFile(path, idx)
-}
-
-func newWorkspaceID() (string, error) {
-	return newUUID()
-}
-
-func usedWorkspaceIDs(idx *workspaceIndex) map[string]struct{} {
-	used := make(map[string]struct{}, len(idx.Workspaces))
-	for _, id := range idx.Workspaces {
-		used[id] = struct{}{}
-	}
-	return used
-}
-
-func ensureWorkspaceID(abs string) (string, error) {
-	workspaceMu.Lock()
-	defer workspaceMu.Unlock()
-	return ensureWorkspaceIDLocked(abs)
-}
-
-func ensureWorkspaceIDLocked(abs string) (string, error) {
-	idx, err := loadWorkspaceIndexLocked()
+	info, err := os.Stat(abs)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if id := idx.Workspaces[abs]; id != "" {
-		return id, nil
+	if !info.IsDir() {
+		return nil, os.ErrInvalid
 	}
-	used := usedWorkspaceIDs(idx)
-	var id string
-	for i := 0; i < 8; i++ {
-		id, err = newWorkspaceID()
-		if err != nil {
-			return "", err
-		}
-		if _, exists := used[id]; !exists {
-			break
-		}
-		id = ""
+	paths, err := readWorkspacePathsLocked()
+	if err != nil {
+		return nil, err
 	}
-	if id == "" {
-		return "", errors.New("无法分配工作区编号")
+	paths = normalizeWorkspacePaths(append(paths, abs), true)
+	file, err := workspaceFilePath()
+	if err != nil {
+		return nil, err
 	}
-	idx.Workspaces[abs] = id
-	if err := saveWorkspaceIndexLocked(idx); err != nil {
-		return "", err
+	if err := jsonutil.WriteFile(file, paths); err != nil {
+		return nil, err
 	}
-	// 工作区目录本身也登记到全局文件索引里，这样重命名/删除工作区时
-	// 文件索引和目录树记录的是同一个身份。
-	_, _ = EnsureFileID(abs)
-	return id, nil
+	return paths, nil
 }
 
-func workspaceDataDir(workspacePath string) (string, error) {
-	workspaceMu.Lock()
-	defer workspaceMu.Unlock()
-	return workspaceDataDirLocked(workspacePath)
-}
-
-func workspaceDataDirLocked(workspacePath string) (string, error) {
-	abs, err := absWorkspaceDir(workspacePath)
+// Save 写回工作区路径列表（仅保存仍然存在的目录，去重）。
+func (s *WorkspaceStore) Save(paths []string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	normalized := normalizeWorkspacePaths(paths, true)
+	file, err := workspaceFilePath()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	id, err := ensureWorkspaceIDLocked(abs)
-	if err != nil {
-		return "", err
+	if err := jsonutil.WriteFile(file, normalized); err != nil {
+		return nil, err
 	}
-	root, err := dataDir()
-	if err != nil {
-		return "", err
-	}
-	dest := filepath.Join(root, id)
-	if err := os.MkdirAll(dest, 0o700); err != nil {
-		return "", err
-	}
-	if err := migrateLegacyWorkspaceDir(abs, dest); err != nil {
-		return "", err
-	}
-	return dest, nil
-}
-
-// workspacePathByID 把 workspace.json 里的工作区编号还原成路径。
-func workspacePathByID(id string) (string, bool) {
-	if id == "" {
-		return "", false
-	}
-	workspaceMu.Lock()
-	defer workspaceMu.Unlock()
-	idx, err := loadWorkspaceIndexLocked()
-	if err != nil {
-		return "", false
-	}
-	for path, workspaceID := range idx.Workspaces {
-		if workspaceID == id {
-			return path, true
-		}
-	}
-	return "", false
-}
-
-func workspaceFile(workspacePath, name string) (string, error) {
-	dir, err := workspaceDataDir(workspacePath)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, name), nil
-}
-
-type workspaceStore struct {
-	Path string
-	Dir  string
-}
-
-func listedWorkspaceStores() []workspaceStore {
-	workspaceMu.Lock()
-	defer workspaceMu.Unlock()
-
-	idx, err := loadWorkspaceIndexLocked()
-	if err != nil {
-		return nil
-	}
-	root, err := dataDir()
-	if err != nil {
-		return nil
-	}
-	out := make([]workspaceStore, 0, len(idx.Workspaces))
-	for path, id := range idx.Workspaces {
-		if path == "" || id == "" {
-			continue
-		}
-		out = append(out, workspaceStore{
-			Path: path,
-			Dir:  filepath.Join(root, id),
-		})
-	}
-	return out
+	return normalized, nil
 }

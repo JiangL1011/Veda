@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestOpenTargetForPathClassifiesSupportedFilesAndDirectories(t *testing.T) {
+func TestOpenTargetForPath(t *testing.T) {
 	root := t.TempDir()
 	note := filepath.Join(root, "NOTE.MD")
 	if err := os.WriteFile(note, []byte("# note"), 0o644); err != nil {
@@ -16,49 +16,40 @@ func TestOpenTargetForPathClassifiesSupportedFilesAndDirectories(t *testing.T) {
 	if err := os.WriteFile(other, []byte("png"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
 	if got := OpenTargetForPath(root, ""); got == nil || got.Kind != "directory" || got.Path != root {
-		t.Fatalf("directory target = %+v", got)
+		t.Fatalf("dir target: %+v", got)
 	}
 	if got := OpenTargetForPath(note, ""); got == nil || got.Kind != "file" || got.Path != note {
-		t.Fatalf("file target = %+v", got)
+		t.Fatalf("file target: %+v", got)
 	}
 	if got := OpenTargetForPath(other, ""); got != nil {
-		t.Fatalf("unsupported file target = %+v", got)
+		t.Fatalf("unsupported target: %+v", got)
 	}
 	if got := OpenTargetForPath(filepath.Join(root, "missing.md"), ""); got != nil {
-		t.Fatalf("missing file target = %+v", got)
+		t.Fatalf("missing target: %+v", got)
 	}
 }
 
-func TestOpenTargetsFromArgsResolvesRelativePathsAndDeduplicates(t *testing.T) {
+func TestOpenTargetsFromArgs(t *testing.T) {
 	root := t.TempDir()
 	note := filepath.Join(root, "note.txt")
 	if err := os.WriteFile(note, []byte("note"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	got := OpenTargetsFromArgs(
-		[]string{"veda", "note.txt", note, "--ignored", "missing.md"},
-		root,
-	)
-	if len(got) != 1 {
-		t.Fatalf("targets = %+v", got)
-	}
-	if got[0].Kind != "file" || got[0].Path != note {
-		t.Fatalf("target = %+v", got[0])
+	got := OpenTargetsFromArgs([]string{"veda", "note.txt", note, "--ignored", "missing.md"}, root)
+	if len(got) != 1 || got[0].Kind != "file" || got[0].Path != note {
+		t.Fatalf("targets: %+v", got)
 	}
 }
 
-func TestExternalOpenCoordinatorConsumesSuppressionOnlyOnce(t *testing.T) {
-	coordinator := NewExternalOpenCoordinator(nil)
+func TestExternalOpenCoordinatorConsumesSuppressionOnce(t *testing.T) {
+	c := NewExternalOpenCoordinator(nil)
 	path := filepath.Join(t.TempDir(), "note.md")
-	coordinator.SuppressFrameworkOpen(path)
-
-	if !coordinator.ConsumeSuppressed(path) {
-		t.Fatal("first matching framework event should be suppressed")
+	c.SuppressFrameworkOpen(path)
+	if !c.ConsumeSuppressed(path) {
+		t.Fatal("first suppression should match")
 	}
-	if coordinator.ConsumeSuppressed(path) {
+	if c.ConsumeSuppressed(path) {
 		t.Fatal("suppression should be consumed")
 	}
 }

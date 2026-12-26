@@ -1,0 +1,309 @@
+package ui
+
+import (
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"veda/internal/app"
+	"veda/internal/model"
+)
+
+// WindowState 是一个窗口的运行期状态。
+type WindowState struct {
+	u   *UI
+	app *app.App
+	win *mygo.Window
+	id  int
+	seq int
+	c   *ui.Context
+
+	workspace *ui.Signal[*WorkspaceState]
+
+	settingsOpen *ui.Signal[bool]
+	settingsPage *ui.Signal[int]
+
+	projectOpen *ui.Signal[bool]
+	projects    *ui.Signal[[]string]
+
+	fileDrag      *ui.Signal[bool]
+	fileDropLabel *ui.Signal[string]
+
+	localeGen     *ui.Signal[int]
+	settingsDraft *ui.Signal[model.AppSettings]
+	settingsErr   *ui.Signal[string]
+	settingsTimer *time.Timer
+
+	newWebView func(rawURL, token string) (ui.NativeWebView, func(), error)
+
+	mu     sync.Mutex
+	closed bool
+}
+
+func newWindowState(u *UI, target *model.OpenTarget, seq int) *WindowState {
+	w := &WindowState{
+		u:             u,
+		app:           u.App,
+		seq:           seq,
+		workspace:     ui.NewSignal[*WorkspaceState](nil),
+		settingsOpen:  ui.NewSignal(false),
+		settingsPage:  ui.NewSignal(0),
+		projectOpen:   ui.NewSignal(false),
+		projects:      ui.NewSignalFunc([]string(nil), slices.Equal),
+		fileDrag:      ui.NewSignal(false),
+		fileDropLabel: ui.NewSignal(""),
+		localeGen:     ui.NewSignal(0),
+		settingsDraft: ui.NewSignal(u.settings.Peek()),
+		settingsErr:   ui.NewSignal(""),
+	}
+	u.mu.Lock()
+	u.fakeID--
+	w.id = u.fakeID
+	u.mu.Unlock()
+	if target != nil {
+		w.initTarget(target)
+	}
+	return w
+}
+
+// initTarget 在窗口（或测试）准备好后初始化打开目标。真实窗口中此时 win 已赋值，
+// 因此目录树与文档加载会走异步 goroutine，不阻塞主线程。
+func (w *WindowState) initTarget(target *model.OpenTarget) {
+	if target == nil || target.Path == "" {
+		return
+	}
+	if target.Kind == "directory" {
+		_, _ = w.app.RegisterWorkspace(target.Path)
+	}
+	w.app.AllowTarget(target)
+	w.workspace.Set(newWorkspaceState(w, target))
+}
+
+func (w *WindowState) lang() string { return w.u.settings.Peek().General.Language }
+
+func (w *WindowState) tr(key string) string { return Tr(w.lang(), key) }
+
+func (w *WindowState) tf(key string, vars map[string]string) string {
+	return Tf(w.lang(), key, vars)
+}
+
+func (w *WindowState) settings() model.AppSettings { return w.u.settings.Peek() }
+
+func (w *WindowState) setTarget(target *model.OpenTarget) {
+	if target == nil || target.Path == "" {
+		return
+	}
+	if target.Kind == "directory" {
+		_, _ = w.app.RegisterWorkspace(target.Path)
+	}
+	w.app.AllowTarget(target)
+	apply := func() { w.initTarget(target) }
+	if w.win != nil {
+		w.win.Update(apply)
+	} else {
+		apply()
+	}
+}
+
+func (w *WindowState) view() {
+	c := ui.Current()
+	w.c = c
+	w.u.registerWindow(w)
+
+	bar := c.TitleBar()
+	root := ui.Column().Style(fillCol)
+	root.OnKey(func(ev ui.KeyEvent) bool { return w.handleKey(ev) })
+	root.OnFileDrop(func(files []string) { w.handleDroppedFiles(files, "") })
+	root.OnFileDragOver(func(over bool) {
+		w.fileDrag.Set(over)
+		if !over {
+			w.fileDropLabel.Set("")
+			if ws := w.workspace.Peek(); ws != nil && ws.tree != nil {
+				ws.tree.dropHover.Set("")
+			}
+		} else if ws := w.workspace.Peek(); ws != nil && ws.target.Kind == "directory" {
+			w.fileDropLabel.Set(filepath.Base(ws.target.Path))
+		}
+	})
+	root.Children(func() {
+		ui.DynamicOn(func() int { return w.localeGen.Get() }, func(int) {
+			ui.Dynamic(func() {
+				ws := w.workspace.Get()
+				if ws == nil {
+					w.launchView()
+				} else {
+					ws.view()
+				}
+			})
+		})
+		w.settingsDialog()
+		w.projectDialog()
+		// 系统文件拖拽提示层。
+		ui.Show(func() bool { return w.fileDrag.Get() }, func() {
+			ui.Column().Style(
+				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0),
+				s.Align(s.Start), s.Justify(s.End), s.Padding(24),
+			).Children(func() {
+				ui.Box().Style(
+					s.Padding(10, 18),
+					s.Radius(10),
+					s.Background(s.Hex("#1c1917e6")),
+					s.TextColor(s.Hex("#fafaf9")),
+					s.FontSize(13),
+				).Children(func() {
+					ui.Text(func() string {
+						if label := w.fileDropLabel.Get(); label != "" {
+							return w.tf("drop.hint", map[string]string{"target": label})
+						}
+						return w.tr("drop.hintGeneric")
+					})
+				})
+			})
+		})
+		_ = bar
+	})
+}
+
+func (w *WindowState) handleKey(ev ui.KeyEvent) bool {
+	if w.settingsOpen.Peek() {
+		return false
+	}
+	s := w.u.settings.Peek()
+	if shortcutMatches(s.Shortcuts.SearchWorkspace, ev) {
+		if ws := w.workspace.Peek(); ws != nil && ws.target.Kind == "directory" {
+			ws.openSearch()
+		}
+		return true
+	}
+	if shortcutMatches(s.Shortcuts.CloseTab, ev) {
+		if ws := w.workspace.Peek(); ws != nil && ws.search != nil && ws.search.open.Peek() {
+			return false
+		}
+		w.closeTabOrWindow()
+		return true
+	}
+	if shortcutMatches(s.Shortcuts.SearchCurrentFile, ev) {
+		if ws := w.workspace.Peek(); ws != nil {
+			ws.startFindInActive()
+		}
+		return true
+	}
+	if ev.Mods == ui.Cmd && ev.Key == ui.KeyS {
+		w.saveActive()
+		return true
+	}
+	return false
+}
+
+func (w *WindowState) closeTabOrWindow() {
+	if ws := w.workspace.Peek(); ws != nil && ws.tabs != nil && ws.tabs.closeActive() {
+		return
+	}
+	if w.win != nil {
+		w.win.Close()
+	}
+}
+
+func (w *WindowState) saveActive() {
+	if ws := w.workspace.Peek(); ws != nil && ws.tabs != nil {
+		if d := ws.tabs.activeDoc(); d != nil {
+			d.SaveNow()
+		}
+	}
+}
+
+func (w *WindowState) saveAllSync() {
+	if ws := w.workspace.Peek(); ws != nil {
+		ws.saveAllSync()
+	}
+}
+
+func (w *WindowState) dispose() {
+	if w.settingsTimer != nil {
+		w.settingsTimer.Stop()
+		w.settingsTimer = nil
+	}
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		return
+	}
+	w.closed = true
+	w.mu.Unlock()
+	w.saveAllSync()
+	if ws := w.workspace.Peek(); ws != nil {
+		ws.dispose()
+	}
+	w.app.ReleaseWindowPreviews(w.id)
+}
+
+func (w *WindowState) handleDroppedFiles(files []string, hintDir string) {
+	w.fileDrag.Set(false)
+	w.fileDropLabel.Set("")
+	if len(files) == 0 {
+		return
+	}
+	ws := w.workspace.Peek()
+	if ws == nil || ws.target.Kind != "directory" {
+		for _, target := range app.DroppedTargets(files) {
+			w.u.OpenTargetNewWindow(target, w.win)
+		}
+		return
+	}
+	ws.handleSystemDrop(files, hintDir)
+}
+
+func (w *WindowState) openSettings(page int) {
+	w.settingsDraft.Set(w.u.settings.Peek())
+	w.settingsErr.Set("")
+	w.settingsPage.Set(page)
+	w.settingsOpen.Set(true)
+}
+
+func (w *WindowState) runOnMain(fn func()) {
+	if w.win == nil {
+		fn()
+		return
+	}
+	if w.win.IsDestroyed() {
+		return
+	}
+	w.win.Update(fn)
+}
+
+func (w *WindowState) settingsButton() {
+	ui.Button("⚙").Tooltip(w.tr("sidebar.settings")).Style(iconBtn, s.Padding(5, 9), s.FontSize(15)).OnClick(func() {
+		w.openSettings(0)
+	})
+}
+
+func (w *WindowState) updateButton() {
+	ui.Show(func() bool { return w.u.available.Get() != "" }, func() {
+		ui.Button(func() string {
+			return "↑ " + w.u.available.Get()
+		}).Tooltip(w.tr("update.buttonHint")).Style(iconBtn, s.Padding(5, 9), s.FontSize(12), s.TextColor(s.Palette.Accent)).OnClick(func() {
+			checkForUpdates()
+		})
+	})
+}
+
+// runAsync 在真实窗口中把工作放到 goroutine，完成后经 Window.Update 回到主线程；
+// 在无窗口的界面测试里同步执行，便于断言。
+func runAsync[T any](w *WindowState, work func() T, apply func(T)) {
+	if w == nil || w.win == nil {
+		apply(work())
+		return
+	}
+	go func() {
+		result := work()
+		if w.win.IsDestroyed() {
+			return
+		}
+		w.win.Update(func() { apply(result) })
+	}()
+}

@@ -7,104 +7,77 @@ import (
 	"testing"
 )
 
-func mustWorkspaceDataDir(t *testing.T, ws string) string {
-	t.Helper()
-	dir, err := workspaceDataDir(ws)
+func TestWorkspaceStoreCompatibleWithLegacyMapAndArray(t *testing.T) {
+	home := withTempHome(t)
+	ws1 := t.TempDir()
+	ws2 := t.TempDir()
+	missing := filepath.Join(t.TempDir(), "gone")
+	path := filepath.Join(home, ".veda", "workspace.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := map[string]any{"workspaces": map[string]string{ws1: "uuid-1", ws2: "uuid-2", missing: "uuid-3"}}
+	raw, _ := json.Marshal(old)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := New().Workspaces
+	got, err := s.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dir
-}
+	if len(got) != 2 {
+		t.Fatalf("should filter missing and keep existing: %v", got)
+	}
+	seen := map[string]bool{}
+	for _, p := range got {
+		seen[p] = true
+	}
+	if !seen[ws1] || !seen[ws2] {
+		t.Fatalf("missing expected workspaces: %v", got)
+	}
 
-func mustWorkspaceFileBytes(t *testing.T, ws, name string) []byte {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(mustWorkspaceDataDir(t, ws), name))
+	ws3 := t.TempDir()
+	added, err := s.Add(ws3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return raw
-}
-
-func assertNoWorkspaceDotDir(t *testing.T, ws string) {
-	t.Helper()
-	for _, name := range []string{dataDirName, legacyDataDirName} {
-		if _, err := os.Stat(filepath.Join(ws, name)); err == nil {
-			t.Fatalf("workspace must not contain %s", name)
-		} else if !os.IsNotExist(err) {
-			t.Fatal(err)
-		}
+	if len(added) != 3 {
+		t.Fatalf("after add: %v", added)
+	}
+	// 新格式应是路径数组。
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatalf("workspace.json should be path array: %v\n%s", err, raw)
+	}
+	if len(list) != 3 {
+		t.Fatalf("saved list: %v", list)
 	}
 }
 
-func TestWorkspaceDataDirUsesGlobalUUID(t *testing.T) {
+func TestVedaDirOnlyContainsSettingsAndWorkspace(t *testing.T) {
 	home := withTempHome(t)
 	ws := t.TempDir()
-
-	first := mustWorkspaceDataDir(t, ws)
-	second := mustWorkspaceDataDir(t, ws)
-	if first != second {
-		t.Fatalf("same workspace should reuse the store: %s vs %s", first, second)
+	store := New()
+	if err := store.Settings.Ensure(); err != nil {
+		t.Fatal(err)
 	}
-	if filepath.Dir(first) != filepath.Join(home, dataDirName) {
-		t.Fatalf("store should live under global %s, got %s", dataDirName, first)
+	if _, err := store.Workspaces.Add(ws); err != nil {
+		t.Fatal(err)
 	}
-	assertNoWorkspaceDotDir(t, ws)
-
-	raw, err := os.ReadFile(filepath.Join(home, dataDirName, workspaceMapFileName))
+	entries, err := os.ReadDir(filepath.Join(home, ".veda"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var idx workspaceIndex
-	if err := json.Unmarshal(raw, &idx); err != nil {
-		t.Fatal(err)
-	}
-	abs, err := filepath.Abs(ws)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := idx.Workspaces[abs]
-	if id == "" {
-		t.Fatalf("workspace.json missing mapping: %s", raw)
-	}
-	if filepath.Base(first) != id {
-		t.Fatalf("store dir %s should match uuid %s", first, id)
-	}
-
-	other := t.TempDir()
-	otherDir := mustWorkspaceDataDir(t, other)
-	if otherDir == first {
-		t.Fatal("different workspaces should not share a uuid")
-	}
-}
-
-func TestMigratesLegacyWorkspaceDir(t *testing.T) {
-	for _, name := range []string{dataDirName, legacyDataDirName} {
-		t.Run(name, func(t *testing.T) {
-			withTempHome(t)
-			ws := t.TempDir()
-			legacy := filepath.Join(ws, name)
-			if err := os.MkdirAll(legacy, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(legacy, "layout.json"), []byte(`{"sidebarWidth":321}`+"\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(legacy, "locks.json"), []byte(`{"files":{"a.md":"readonly"}}`+"\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-
-			store := &LayoutStore{}
-			got, err := store.Load(ws)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.SidebarWidth != 321 {
-				t.Fatalf("migrated layout: %+v", got)
-			}
-			assertNoWorkspaceDotDir(t, ws)
-			if _, err := os.Stat(filepath.Join(mustWorkspaceDataDir(t, ws), "locks.json")); err != nil {
-				t.Fatalf("legacy files should move with layout: %v", err)
-			}
-		})
+	if len(entries) != 2 {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("~/.veda should only hold settings.json and workspace.json, got %v", names)
 	}
 }

@@ -6,12 +6,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/egoist/mygo"
 
 	"veda/internal/model"
 )
 
+// AssociatedFileExtensions 是应用关联的文件扩展名。
 var AssociatedFileExtensions = []string{".md", ".markdown", ".txt", ".text"}
 
 var associatedFileExtensionSet = map[string]struct{}{
@@ -21,8 +21,7 @@ var associatedFileExtensionSet = map[string]struct{}{
 	".text":     {},
 }
 
-// OpenTargetForPath validates a path received from the operating system and
-// converts it to the same target shape used by the in-app open dialogs.
+// OpenTargetForPath 校验来自操作系统的路径并转换为打开目标。
 func OpenTargetForPath(path, workingDir string) *model.OpenTarget {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -51,6 +50,7 @@ func OpenTargetForPath(path, workingDir string) *model.OpenTarget {
 	return &model.OpenTarget{Kind: "file", Path: abs}
 }
 
+// OpenTargetsFromArgs 从命令行参数解析打开目标。
 func OpenTargetsFromArgs(args []string, workingDir string) []*model.OpenTarget {
 	if len(args) < 2 {
 		return nil
@@ -71,38 +71,28 @@ func OpenTargetsFromArgs(args []string, workingDir string) []*model.OpenTarget {
 	return targets
 }
 
-// ExternalOpenCoordinator funnels LaunchServices, command-line and
-// single-instance requests through one window-opening path.
+// ExternalOpenCoordinator 统一处理文件关联、命令行与二次启动请求。
 type ExternalOpenCoordinator struct {
-	svc *AppService
+	svc *App
 
 	mu               sync.Mutex
-	app              *application.App
-	initialWindow    application.Window
+	initialWindow    *mygo.Window
 	initialClaimable bool
 	suppressed       map[string]int
 }
 
-func NewExternalOpenCoordinator(svc *AppService) *ExternalOpenCoordinator {
-	return &ExternalOpenCoordinator{
-		svc:        svc,
-		suppressed: make(map[string]int),
-	}
+func NewExternalOpenCoordinator(svc *App) *ExternalOpenCoordinator {
+	return &ExternalOpenCoordinator{svc: svc, suppressed: map[string]int{}}
 }
 
-func (c *ExternalOpenCoordinator) Attach(app *application.App) {
-	c.mu.Lock()
-	c.app = app
-	c.mu.Unlock()
-}
-
-func (c *ExternalOpenCoordinator) SetInitialWindow(win application.Window, claimable bool) {
+// SetInitialWindow 记录冷启动时创建的初始窗口。window 可为 nil（测试）。
+func (c *ExternalOpenCoordinator) SetInitialWindow(win *mygo.Window, claimable bool) {
 	c.mu.Lock()
 	c.initialWindow = win
 	c.initialClaimable = claimable
 	c.mu.Unlock()
 	if win != nil && claimable {
-		win.OnWindowEvent(events.Common.WindowRuntimeReady, func(_ *application.WindowEvent) {
+		win.OnReadyToShow(func() {
 			c.mu.Lock()
 			if c.initialWindow == win {
 				c.initialClaimable = false
@@ -132,7 +122,7 @@ func (c *ExternalOpenCoordinator) ConsumeSuppressed(path string) bool {
 	return true
 }
 
-func (c *ExternalOpenCoordinator) ClaimInitialWindow() application.Window {
+func (c *ExternalOpenCoordinator) ClaimInitialWindow() *mygo.Window {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.initialClaimable || c.initialWindow == nil {
@@ -140,16 +130,6 @@ func (c *ExternalOpenCoordinator) ClaimInitialWindow() application.Window {
 	}
 	c.initialClaimable = false
 	return c.initialWindow
-}
-
-func (c *ExternalOpenCoordinator) currentApp() *application.App {
-	c.mu.Lock()
-	app := c.app
-	c.mu.Unlock()
-	if app != nil {
-		return app
-	}
-	return application.Get()
 }
 
 func (c *ExternalOpenCoordinator) OpenPath(path, workingDir string, frameworkEvent bool) {
@@ -176,19 +156,22 @@ func (c *ExternalOpenCoordinator) OpenTarget(target *model.OpenTarget) {
 	if target == nil || c.svc == nil {
 		return
 	}
-	app := c.currentApp()
-	if app == nil {
-		return
-	}
-	_ = c.svc.persist(target)
 	if win := c.ClaimInitialWindow(); win != nil {
-		c.svc.rememberWindowTarget(win.ID(), target)
-		win.SetURL(windowURL(false, target))
+		c.svc.AllowTarget(target)
+		if target.Kind == "directory" {
+			_, _ = c.svc.Store.Workspaces.Add(target.Path)
+		}
+		c.svc.mu.Lock()
+		claimer := c.svc.claimInitial
+		c.svc.mu.Unlock()
+		if claimer != nil {
+			claimer(win, target)
+		}
 		win.Show()
 		win.Focus()
 		return
 	}
-	win := OpenTargetWindow(app, c.svc, target)
+	win := c.svc.OpenTarget(target, nil)
 	if win != nil {
 		win.Show()
 		win.Focus()
