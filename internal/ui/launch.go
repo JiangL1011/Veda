@@ -18,7 +18,7 @@ func (w *WindowState) launchView() {
 		// 顶部标题栏拖拽区。
 		ui.Box().DragWindow().Style(s.Dynamic(func() s.Attr {
 			b := bar.Get()
-			return s.Of(s.Width(s.Fill), s.Height(max(b.Height, 34)), s.NoShrink(true))
+			return s.Of(s.Width(s.Fill), s.Height(titleBarHeight(b)), s.NoShrink(true))
 		}))
 		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(24), s.Gap(10)).Children(func() {
 			ui.Text("VEDA").Style(s.FontSize(12), s.FontWeight(s.Bold), s.LetterSpacing(3), s.TextColor(s.Palette.TextMuted))

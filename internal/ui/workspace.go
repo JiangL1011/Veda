@@ -101,8 +101,8 @@ func (ws *WorkspaceState) sidebarView(bar ui.Reader[ui.TitleBar]) {
 		ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 			b := bar.Get()
 			return s.Of(
-				s.Width(s.Fill), s.Height(max(b.Bottom, 32)+6),
-				s.Padding(0, 10, 0, 10),
+				s.Width(s.Fill), s.Height(titleBarHeight(b)),
+				s.Padding(0, 10, 0, sidebarHeaderLeftPad(b)),
 				s.Align(s.Center), s.Gap(6),
 			)
 		})).Children(func() {

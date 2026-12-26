@@ -230,6 +230,9 @@ func (u *UI) newWindow(target *model.OpenTarget, parent *mygo.Window) *mygo.Wind
 	}
 	if runtime.GOOS == "darwin" {
 		opts.TitleBarStyle = mygo.TitleBarHiddenInset
+		// 显式固定隐藏式标题栏高度，避免 macOS 26 工具栏把红绿灯区撑高，
+		// 同时让红绿灯在紧凑的标题栏内垂直居中。
+		opts.TitleBarHeight = compactBarHeight
 	}
 	if parent != nil {
 		if bounds := parent.Bounds(); bounds.Width > 0 && bounds.Height > 0 {

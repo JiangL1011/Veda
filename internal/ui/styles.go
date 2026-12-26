@@ -29,6 +29,23 @@ func sFontSizeDanger() s.Attr {
 	return s.Of(s.FontSize(12), s.TextColor(s.Palette.Danger))
 }
 
+// compactBarHeight 是自绘标题栏、标签栏与侧边栏顶部条的紧凑高度。
+// 系统窗口控件不低于该高度时以控件高度为准。
+const compactBarHeight = 34
+
+func titleBarHeight(b ui.TitleBar) float32 {
+	return max(b.Height, compactBarHeight)
+}
+
+// sidebarHeaderLeftPad 在左侧存在窗口控件（macOS 红绿灯、左置按钮的桌面）时
+// 为侧边栏标题让出空间；Windows 控件位于右侧，不会遮挡侧边栏左侧。
+func sidebarHeaderLeftPad(b ui.TitleBar) float32 {
+	if b.ControlsLeft > 0 || b.Left > 0 {
+		return b.Left + 10
+	}
+	return 10
+}
+
 func sDynamicChecked(sig *ui.Signal[bool]) s.Attr {
 	return s.Dynamic(func() s.Attr {
 		if sig.Get() {

@@ -255,7 +255,7 @@ func (t *TabsState) tabStrip(bar ui.Reader[ui.TitleBar], hasSidebar bool) {
 	ui.DynamicOn(layout, func(layout string) {
 		outer := ui.Column().Style(s.Dynamic(func() s.Attr {
 			b := bar.Get()
-			h := max(b.Height, 38)
+			h := titleBarHeight(b)
 			if layout == "multi" {
 				return s.Of(s.Width(s.Fill), s.MaxHeight(120), s.Background(s.Palette.Background), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border))
 			}
@@ -299,9 +299,9 @@ func tabsLeftPad(hasSidebar bool, b ui.TitleBar) float32 {
 	if hasSidebar {
 		return 8
 	}
-	// 单文件窗口没有侧边栏，需要避开 macOS 红绿灯。
+	// 单文件窗口没有侧边栏，需要避开左侧窗口控件（macOS 红绿灯等）。
 	if b.ControlsLeft > 0 || b.Left > 0 {
-		return b.Left + b.ControlsLeft + 6
+		return b.Left + 8
 	}
 	return 8
 }
