@@ -563,14 +563,7 @@ func (d *DocState) serialize() string {
 }
 
 func (d *DocState) runOnMain(fn func()) {
-	if d.w.win == nil {
-		fn()
-		return
-	}
-	if d.w.win.IsDestroyed() {
-		return
-	}
-	d.w.win.Update(fn)
+	d.w.runOnMain(fn)
 }
 
 func (d *DocState) markDirty() {

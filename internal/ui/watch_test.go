@@ -9,15 +9,17 @@ import (
 	"veda/internal/model"
 )
 
-func waitUntil(t *testing.T, timeout time.Duration, cond func() bool) {
+func waitUntil(t *testing.T, w *WindowState, timeout time.Duration, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
+		w.drainMain()
 		if cond() {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	w.drainMain()
 	if !cond() {
 		t.Fatal("condition not reached before timeout")
 	}
@@ -37,13 +39,13 @@ func TestWorkspaceExternalAddModifyDeleteRename(t *testing.T) {
 	}
 	// 外部修改。
 	writeFile(t, a, "# New\n\nbody")
-	waitUntil(t, 3*time.Second, func() bool {
+	waitUntil(t, w, 3*time.Second, func() bool {
 		return d.doc != nil && d.lastSaved == "# New\n\nbody"
 	})
 	// 外部新增。
 	b := filepath.Join(root, "b.txt")
 	writeFile(t, b, "hello")
-	waitUntil(t, 3*time.Second, func() bool {
+	waitUntil(t, w, 3*time.Second, func() bool {
 		for _, r := range ws.tree.flatRows() {
 			if r.Entry.Path == b {
 				return true
@@ -56,7 +58,7 @@ func TestWorkspaceExternalAddModifyDeleteRename(t *testing.T) {
 	if err := os.Rename(b, c); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, 3*time.Second, func() bool {
+	waitUntil(t, w, 3*time.Second, func() bool {
 		var hasC, hasB bool
 		for _, r := range ws.tree.flatRows() {
 			if r.Entry.Path == c {
@@ -72,7 +74,7 @@ func TestWorkspaceExternalAddModifyDeleteRename(t *testing.T) {
 	if err := os.Remove(a); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, 3*time.Second, func() bool {
+	waitUntil(t, w, 3*time.Second, func() bool {
 		if _, ok := ws.tabs.docs[a]; ok {
 			return false
 		}
@@ -85,7 +87,7 @@ func TestWorkspaceExternalAddModifyDeleteRename(t *testing.T) {
 	})
 	// 删除后重建文件不会自动重新打开已关闭的标签页。
 	writeFile(t, a, "# Back")
-	waitUntil(t, 3*time.Second, func() bool {
+	waitUntil(t, w, 3*time.Second, func() bool {
 		for _, r := range ws.tree.flatRows() {
 			if r.Entry.Path == a {
 				return true
@@ -107,12 +109,12 @@ func TestNonWorkspaceExternalModifyAndRenameFollow(t *testing.T) {
 	ws := w.workspace.Peek()
 	d := ws.tabs.docs[file]
 	writeFile(t, file, "two")
-	waitUntil(t, 3*time.Second, func() bool { return d.lastSaved == "two" })
+	waitUntil(t, w, 3*time.Second, func() bool { return d.lastSaved == "two" })
 	renamed := filepath.Join(dir, "renamed.md")
 	if err := os.Rename(file, renamed); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, 3*time.Second, func() bool { return ws.tabs.active.Peek() == renamed })
+	waitUntil(t, w, 3*time.Second, func() bool { return ws.tabs.active.Peek() == renamed })
 	if d.path != renamed {
 		t.Fatalf("doc path = %q, want %q", d.path, renamed)
 	}
@@ -120,7 +122,7 @@ func TestNonWorkspaceExternalModifyAndRenameFollow(t *testing.T) {
 	if err := os.Remove(renamed); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, 3*time.Second, func() bool {
+	waitUntil(t, w, 3*time.Second, func() bool {
 		_, ok := ws.tabs.docs[renamed]
 		return !ok && ws.tabs.active.Peek() == ""
 	})

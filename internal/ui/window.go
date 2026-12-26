@@ -48,6 +48,11 @@ type WindowState struct {
 
 	mu     sync.Mutex
 	closed bool
+
+	// mainQueue 在无窗口的界面测试里保存后台回调，由主线程（测试 goroutine）
+	// 通过 drainMain 串行执行，避免与视图渲染或断言并发读写界面状态。
+	mainMu    sync.Mutex
+	mainQueue []func()
 }
 
 func newWindowState(u *UI, target *model.OpenTarget, seq int) *WindowState {
@@ -140,6 +145,7 @@ func (w *WindowState) openTempDocument() {
 }
 
 func (w *WindowState) view() {
+	w.drainMain()
 	c := ui.Current()
 	w.c = c
 	w.u.registerWindow(w)
@@ -301,13 +307,31 @@ func (w *WindowState) openSettings(page int) {
 
 func (w *WindowState) runOnMain(fn func()) {
 	if w.win == nil {
-		fn()
+		w.mainMu.Lock()
+		w.mainQueue = append(w.mainQueue, fn)
+		w.mainMu.Unlock()
 		return
 	}
 	if w.win.IsDestroyed() {
 		return
 	}
 	w.win.Update(fn)
+}
+
+// drainMain 在当前（主）线程上依次执行排队后的后台回调。
+func (w *WindowState) drainMain() {
+	for {
+		w.mainMu.Lock()
+		if len(w.mainQueue) == 0 {
+			w.mainMu.Unlock()
+			return
+		}
+		fn := w.mainQueue[0]
+		w.mainQueue[0] = nil
+		w.mainQueue = w.mainQueue[1:]
+		w.mainMu.Unlock()
+		fn()
+	}
 }
 
 func (w *WindowState) settingsButton() {
