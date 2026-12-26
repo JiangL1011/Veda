@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -796,6 +797,98 @@ func TestTabsReorderAndMaxTabsPrune(t *testing.T) {
 	ws.tabs.moveTabBefore(files[2], files[1])
 	if got := ws.tabs.order.Peek(); len(got) != 2 || got[0] != files[2] || got[1] != files[1] {
 		t.Fatalf("order after move = %v", got)
+	}
+}
+
+func TestTabsReorderAfterAndCloseActions(t *testing.T) {
+	u, _ := newTestUI(t)
+	root := t.TempDir()
+	var files []string
+	for _, name := range []string{"a", "b", "c", "d", "e"} {
+		f := filepath.Join(root, name+".md")
+		writeFile(t, f, name)
+		files = append(files, f)
+	}
+	w := newWindowState(u, &model.OpenTarget{Kind: "directory", Path: root}, 1)
+	tabs := w.workspace.Peek().tabs
+	for _, f := range files {
+		tabs.openFile(f)
+	}
+	// 把最左侧标签拖到最右侧标签之后。
+	tabs.moveTab(files[0], files[4], true)
+	want := []string{files[1], files[2], files[3], files[4], files[0]}
+	if got := tabs.order.Peek(); !slices.Equal(got, want) {
+		t.Fatalf("order after move after = %v, want %v", got, want)
+	}
+	// 拖到空白处也放到最右侧。
+	tabs.moveTabToEnd(files[1])
+	want = []string{files[2], files[3], files[4], files[0], files[1]}
+	if got := tabs.order.Peek(); !slices.Equal(got, want) {
+		t.Fatalf("order after move to end = %v, want %v", got, want)
+	}
+
+	// 切换到不同标签页时，目录树选中对应文件。
+	tabs.activate(files[4])
+	if got := w.workspace.Peek().tree.selected.Peek(); got != files[4] {
+		t.Fatalf("tree selection after tab switch = %q, want %q", got, files[4])
+	}
+
+	// 关闭左侧全部：当前活动标签 e 在右侧，保持活动。
+	tabs.closeLeft(files[3])
+	if got := tabs.order.Peek(); !slices.Equal(got, []string{files[3], files[4], files[0], files[1]}) {
+		t.Fatalf("order after close left = %v", got)
+	}
+	if got := tabs.active.Peek(); got != files[4] {
+		t.Fatalf("active after close left = %q, want %q", got, files[4])
+	}
+	// 关闭右侧全部：活动标签 e 被关闭，切换到作为锚点的 d。
+	tabs.closeRight(files[3])
+	if got := tabs.order.Peek(); !slices.Equal(got, []string{files[3]}) {
+		t.Fatalf("order after close right = %v", got)
+	}
+	if got := tabs.active.Peek(); got != files[3] {
+		t.Fatalf("active after close right = %q, want %q", got, files[3])
+	}
+	if got := w.workspace.Peek().tree.selected.Peek(); got != files[3] {
+		t.Fatalf("tree selection after active switch on close = %q, want %q", got, files[3])
+	}
+
+	// 关闭其他保留右键点击的标签。
+	tabs.openFile(files[0])
+	tabs.openFile(files[1])
+	tabs.closeOthers(files[0])
+	if got := tabs.order.Peek(); !slices.Equal(got, []string{files[0]}) {
+		t.Fatalf("order after close others = %v", got)
+	}
+	if got := tabs.active.Peek(); got != files[0] {
+		t.Fatalf("active after close others = %q, want %q", got, files[0])
+	}
+	if got := w.workspace.Peek().tree.selected.Peek(); got != files[0] {
+		t.Fatalf("tree selection after close others = %q, want %q", got, files[0])
+	}
+
+	// 关闭当前选择的标签时，目录树选中状态同步取消。
+	ws := w.workspace.Peek()
+	ws.tree.selected.Set(files[0])
+	tabs.closeTab(files[0])
+	if got := ws.tree.selected.Peek(); got != "" {
+		t.Fatalf("tree selection after closing selected tab = %q, want empty", got)
+	}
+
+	// 关闭全部。
+	tabs.openFile(files[1])
+	tabs.closeAll()
+	if got := tabs.order.Peek(); len(got) != 0 {
+		t.Fatalf("order after close all = %v", got)
+	}
+	if _, ok := tabs.docs[files[0]]; ok {
+		t.Fatal("close all should drop docs")
+	}
+	if got := tabs.active.Peek(); got != "" {
+		t.Fatalf("active after close all = %q", got)
+	}
+	if got := w.workspace.Peek().tree.selected.Peek(); got != "" {
+		t.Fatalf("tree selection after close all = %q, want empty", got)
 	}
 }
 

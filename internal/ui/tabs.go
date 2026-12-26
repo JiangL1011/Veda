@@ -125,6 +125,9 @@ func (t *TabsState) activate(path string) {
 		return
 	}
 	t.active.Set(path)
+	if t.ws != nil && t.ws.tree != nil {
+		t.ws.tree.selected.Set(path)
+	}
 	t.recent.Update(func(list []string) []string {
 		out := make([]string, 0, len(list)+1)
 		out = append(out, path)
@@ -166,9 +169,13 @@ func (t *TabsState) closeTab(path string) bool {
 	if !ok {
 		return false
 	}
+	wasActive := t.active.Peek() == path
 	d.SaveNowQuiet()
 	d.dispose()
 	delete(t.docs, path)
+	if t.ws != nil && t.ws.tree != nil && t.ws.tree.selected.Peek() == path {
+		t.ws.tree.selected.Set("")
+	}
 	t.order.Update(func(list []string) []string {
 		out := make([]string, 0, len(list))
 		for _, p := range list {
@@ -187,7 +194,7 @@ func (t *TabsState) closeTab(path string) bool {
 		}
 		return out
 	})
-	if t.active.Peek() == path {
+	if wasActive {
 		next := ""
 		if rec := t.recent.Peek(); len(rec) > 0 {
 			next = rec[0]
@@ -201,6 +208,9 @@ func (t *TabsState) closeTab(path string) bool {
 			}
 		}
 		t.active.Set(next)
+		if t.ws != nil && t.ws.tree != nil {
+			t.ws.tree.selected.Set(next)
+		}
 	}
 	// 单文件窗口没有标签页时直接关闭窗口，不保留空白窗口。
 	if len(t.order.Peek()) == 0 && t.ws != nil && t.ws.target != nil && t.ws.target.Kind != "directory" {
@@ -219,7 +229,62 @@ func (t *TabsState) closeActive() bool {
 	return t.closeTab(p)
 }
 
+func (t *TabsState) closeMany(victims []string, anchor string) {
+	if len(victims) == 0 {
+		return
+	}
+	active := t.active.Peek()
+	activeClosed := slices.Contains(victims, active)
+	for _, p := range victims {
+		t.closeTab(p)
+	}
+	if (activeClosed || active == "") && anchor != "" {
+		if _, ok := t.docs[anchor]; ok {
+			t.activate(anchor)
+		}
+	}
+}
+
+func (t *TabsState) closeOthers(anchor string) {
+	if _, ok := t.docs[anchor]; !ok {
+		return
+	}
+	var victims []string
+	for _, p := range t.order.Peek() {
+		if p != anchor {
+			victims = append(victims, p)
+		}
+	}
+	t.closeMany(victims, anchor)
+}
+
+func (t *TabsState) closeLeft(anchor string) {
+	order := t.order.Peek()
+	idx := slices.Index(order, anchor)
+	if idx <= 0 {
+		return
+	}
+	t.closeMany(append([]string(nil), order[:idx]...), anchor)
+}
+
+func (t *TabsState) closeRight(anchor string) {
+	order := t.order.Peek()
+	idx := slices.Index(order, anchor)
+	if idx < 0 || idx >= len(order)-1 {
+		return
+	}
+	t.closeMany(append([]string(nil), order[idx+1:]...), anchor)
+}
+
+func (t *TabsState) closeAll() {
+	t.closeMany(append([]string(nil), t.order.Peek()...), "")
+}
+
 func (t *TabsState) moveTabBefore(from, target string) {
+	t.moveTab(from, target, false)
+}
+
+func (t *TabsState) moveTab(from, target string, after bool) {
 	if from == target {
 		return
 	}
@@ -232,8 +297,24 @@ func (t *TabsState) moveTabBefore(from, target string) {
 	targetIdx := slices.Index(order, target)
 	if targetIdx < 0 {
 		targetIdx = len(order)
+	} else if after {
+		targetIdx++
 	}
 	order = slices.Insert(order, targetIdx, from)
+	t.order.Set(order)
+}
+
+func (t *TabsState) moveTabToEnd(from string) {
+	if from == "" {
+		return
+	}
+	order := append([]string(nil), t.order.Peek()...)
+	fromIdx := slices.Index(order, from)
+	if fromIdx < 0 || fromIdx == len(order)-1 {
+		return
+	}
+	order = slices.Delete(order, fromIdx, fromIdx+1)
+	order = append(order, from)
 	t.order.Set(order)
 }
 
@@ -329,7 +410,9 @@ func (t *TabsState) tabStrip(bar ui.Reader[ui.TitleBar], hasSidebar bool) {
 		outer.DragWindow()
 		outer.Children(func() {
 			if layout == "multi" {
-				ui.ScrollView().Style(s.Width(s.Fill)).Children(func() {
+				ui.ScrollView().Style(s.Width(s.Fill)).OnDrop[string](func(from string, _ ui.Point) {
+					t.moveTabToEnd(from)
+				}).Children(func() {
 					ui.Row().Style(s.Wrap(true), s.GapX(2), s.GapY(2), s.Padding(4, 4)).Children(func() {
 						t.tabRows()
 					})
@@ -341,7 +424,9 @@ func (t *TabsState) tabStrip(bar ui.Reader[ui.TitleBar], hasSidebar bool) {
 						t.scroll.ScrollTo(max(0, t.scroll.X()-140), 0)
 					})
 				})
-				ui.ScrollView().TrackScroll(t.scroll).Style(s.Grow(1), s.Height(s.Fill), s.Overflow(s.ScrollX), s.MinWidth(0)).Children(func() {
+				ui.ScrollView().TrackScroll(t.scroll).Style(s.Grow(1), s.Height(s.Fill), s.Overflow(s.ScrollX), s.MinWidth(0)).OnDrop[string](func(from string, _ ui.Point) {
+					t.moveTabToEnd(from)
+				}).Children(func() {
 					ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(2), s.Height(s.Fill)).Children(func() {
 						t.tabRows()
 					})
@@ -392,7 +477,20 @@ func (t *TabsState) tabItem(path string) {
 	row.OnClick(func() { t.activate(path) })
 	row.Drag(path)
 	row.OnDragOver[string](func(_ string, in bool) {})
-	row.OnDrop[string](func(from string, _ ui.Point) { t.moveTabBefore(from, path) })
+	row.OnDrop[string](func(from string, at ui.Point) {
+		r := row.Bounds()
+		t.moveTab(from, path, at.X > r.X+r.W/2)
+	})
+	row.ContextMenu(func(m *ui.Menu) {
+		order := t.order.Peek()
+		idx := slices.Index(order, path)
+		total := len(order)
+		m.Item(t.w.tr("tabs.closeCurrent")).OnClick(func() { t.closeTab(path) })
+		m.Item(t.w.tr("tabs.closeOthers")).Disabled(total <= 1).OnClick(func() { t.closeOthers(path) })
+		m.Item(t.w.tr("tabs.closeAll")).OnClick(func() { t.closeAll() })
+		m.Item(t.w.tr("tabs.closeLeft")).Disabled(idx <= 0).OnClick(func() { t.closeLeft(path) })
+		m.Item(t.w.tr("tabs.closeRight")).Disabled(idx < 0 || idx >= total-1).OnClick(func() { t.closeRight(path) })
+	})
 	row.Children(func() {
 		if d := t.docs[path]; d != nil && d.title != nil {
 			ui.Text(d.title).Style(s.FontSize(12), s.SingleLine(true), s.MaxWidth(150))
