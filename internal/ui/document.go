@@ -38,7 +38,19 @@ const (
 
 var (
 	errPreviewNoWindow = errors.New("窗口未就绪")
+
+	headingPanelTransition = &ui.Transition{
+		Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut},
+		Width:     true,
+	}
+	headingHandleTransition = &ui.Transition{
+		Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut},
+		Opacity:   true,
+		Pose:      true,
+	}
 )
+
+const headingResizeHandleWidth = 5
 
 // DocState 是一个打开文档的完整运行期状态（内容、编辑器、查看状态、预览、查找）。
 type DocState struct {
@@ -982,7 +994,8 @@ func (d *DocState) dispose() {
 }
 
 func (d *DocState) view(hasSidebar bool) {
-	ui.Column().Style(fillCol).Children(func() {
+	ui.Column().Style(fillCol, s.Position(s.Relative)).Children(func() {
+		d.headingOpenHandle(hasSidebar)
 		d.find.view()
 		d.header(hasSidebar)
 		ui.Box().Style(dividerH)
@@ -1053,12 +1066,6 @@ func (d *DocState) header(hasSidebar bool) {
 				_ = d.SaveNow()
 			})
 		})
-		ui.Show(func() bool { return d.kind == "markdown" }, func() {
-			headingLabel := d.w.tr("headingPanel.title")
-			iconButton("menu-2", headingLabel, headingLabel, iconBtn).OnClick(func() {
-				d.headingOpen.Set(!d.headingOpen.Peek())
-			})
-		})
 		ui.Show(func() bool { return d.isHTML && d.loaded.Get() && !d.editing.Get() }, func() {
 			ui.Button("").Label(func() string {
 				if d.previewMode.Get() {
@@ -1115,6 +1122,35 @@ type docBodyKey struct {
 	kind    string
 }
 
+// headingOpenHandle 在大纲面板收起时显示在文档区左边缘中间的细长把手，
+// 目录工作区中贴在侧边栏与文档区交界处，单文件窗口中位于窗口最左侧。
+func (d *DocState) headingOpenHandle(hasSidebar bool) {
+	ui.Show(func() bool {
+		return d.loaded.Get() && d.kind == "markdown" && !d.headingOpen.Get()
+	}, func() {
+		label := d.w.tr("headingPanel.open")
+		btn := ui.Button("").Label(label).Tooltip(label).Style(
+			s.Width(16), s.Height(48), s.Padding(0), s.Radius(8), s.NoShrink(true),
+			s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			s.TextColor(s.Palette.TextMuted), s.Cursor(s.CursorPointer),
+			s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(0, 0, 0, 0.12)}),
+			s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+			s.Pressed(s.Background(s.Palette.SurfacePressed)),
+			ui.Animate(headingHandleTransition),
+			s.Enter(s.Opacity(0), s.X(-6)), s.Exit(s.Opacity(0), s.X(-6)),
+		)
+		if hasSidebar {
+			btn.Style(s.Attach(s.AnchorLeft, s.AnchorCenter))
+		} else {
+			btn.Style(s.Attach(s.AnchorLeft, s.AnchorLeft))
+		}
+		btn.OnClick(func() { d.headingOpen.Set(true) })
+		btn.Children(func() {
+			ui.Icon(svgIcon("chevron-right")).Style(s.Width(13), s.Height(13), s.NoShrink(true))
+		})
+	})
+}
+
 func (d *DocState) body(hasSidebar bool) {
 	ui.DynamicOn(func() docBodyKey {
 		return docBodyKey{
@@ -1148,47 +1184,54 @@ func (d *DocState) editorArea(editing bool, hasSidebar bool) {
 		})
 		return
 	}
-	ui.DynamicOn(func() bool { return d.headingOpen.Get() }, func(showHeadings bool) {
-		if showHeadings {
-			ui.Row().Style(fillRow).Children(func() {
-				d.headingPanelView()
-				// 拖动调整大纲面板宽度。
-				var dragging bool
-				var startX, startW float32
-				ui.Box().Style(
-					s.Width(5), s.Height(s.Fill), s.NoShrink(true), s.Cursor(s.CursorResizeEW),
-					s.Hover(s.Background(s.Palette.Accent.Alpha(0.25))),
-				).OnPointer(func(ev ui.PointerEvent) {
-					switch ev.Kind {
-					case ui.PointerPress:
-						if ev.Button == 0 {
-							dragging = true
-							startX = ev.Window.X
-							startW = d.headingWidth.Peek()
-						}
-					case ui.PointerMove:
-						if !dragging {
-							return
-						}
-						next := startW + ev.Window.X - startX
-						if next < 160 {
-							next = 160
-						}
-						if next > 560 {
-							next = 560
-						}
-						d.headingWidth.Set(next)
-					case ui.PointerRelease, ui.PointerCancel:
-						dragging = false
+	// 拖动调整大纲面板宽度。
+	var dragging bool
+	var startX, startW float32
+	ui.Row().Style(fillRow).Children(func() {
+		// 大纲面板与拖动条放在同一个裁剪容器里，收起时宽度动画到 0。
+		// 拖动过程中关掉过渡，避免指针移动被动画追赶。
+		ui.Row().Style(fillRow, s.NoShrink(true), s.Overflow(s.Clip),
+			s.Dynamic(func() s.Attr {
+				w := float32(0)
+				if d.headingOpen.Get() {
+					w = d.headingWidth.Get() + headingResizeHandleWidth
+				}
+				if dragging {
+					return s.Of(s.Width(s.Px(w)), ui.Animate(nil))
+				}
+				return s.Of(s.Width(s.Px(w)), ui.Animate(headingPanelTransition))
+			}),
+		).AccessHidden(func() bool { return !d.headingOpen.Get() }).IgnoreInput(func() bool { return !d.headingOpen.Get() }).Children(func() {
+			d.headingPanelView()
+			ui.Box().Style(
+				s.Width(headingResizeHandleWidth), s.Height(s.Fill), s.NoShrink(true), s.Cursor(s.CursorResizeEW),
+				s.Hover(s.Background(s.Palette.Accent.Alpha(0.25))),
+			).OnPointer(func(ev ui.PointerEvent) {
+				switch ev.Kind {
+				case ui.PointerPress:
+					if ev.Button == 0 {
+						dragging = true
+						startX = ev.Window.X
+						startW = d.headingWidth.Peek()
 					}
-				})
-				ui.Column().Style(fillCol, s.Grow(1), s.MinWidth(0), s.Align(s.Center)).Children(func() {
-					d.editorContent(editing)
-				})
+				case ui.PointerMove:
+					if !dragging {
+						return
+					}
+					next := startW + ev.Window.X - startX
+					if next < 160 {
+						next = 160
+					}
+					if next > 560 {
+						next = 560
+					}
+					d.headingWidth.Set(next)
+				case ui.PointerRelease, ui.PointerCancel:
+					dragging = false
+				}
 			})
-			return
-		}
-		ui.Column().Style(fillCol, s.Align(s.Center)).Children(func() {
+		})
+		ui.Column().Style(fillCol, s.Grow(1), s.MinWidth(0), s.Align(s.Center)).Children(func() {
 			d.editorContent(editing)
 		})
 	})

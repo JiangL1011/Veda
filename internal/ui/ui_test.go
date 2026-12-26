@@ -264,6 +264,41 @@ func TestHTMLPreviewLifecycleLazyRetainDestroy(t *testing.T) {
 	}
 }
 
+func TestMarkdownHeadingPanelReopen(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "note.md")
+	writeFile(t, file, "# Title\n\nHello\n\n## Sub\n\nworld")
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: file}, 1)
+	d := w.workspace.Peek().tabs.docs[file]
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	tt.Frame()
+	if !d.headingOpen.Peek() {
+		t.Fatal("heading panel should start open")
+	}
+	if err := tt.Click("关闭标题栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if d.headingOpen.Peek() {
+		t.Fatal("heading panel should be closed")
+	}
+	if !tt.HasText("展开标题栏") {
+		t.Fatalf("reopen handle missing, texts=%v", tt.Texts())
+	}
+	if err := tt.Click("展开标题栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !d.headingOpen.Peek() {
+		t.Fatal("heading panel should reopen from handle")
+	}
+	if tt.HasText("展开标题栏") {
+		t.Fatal("reopen handle should hide while panel is open")
+	}
+	assertClean(t, tt)
+}
+
 func TestMarkdownRoundTripPreservesUnsupportedContent(t *testing.T) {
 	cases := []struct {
 		name  string
