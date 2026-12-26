@@ -3,7 +3,7 @@
 - 重构分支：`refactor/mygo`
 - 目标框架：`github.com/egoist/mygo v1.0.0-beta.14`
 - 本文基于对 `main`（`742f69d`）全部 Go、前端与构建代码的静态扫描整理。
-- 结论先行：**整体重写 UI 层为 MyGo 原生 UI，数据/文件/搜索/版本逻辑尽量原样保留；Markdown 与文本编辑统一使用 `ui/richtext`；HTML 预览使用 `mygo.WebView`，按需懒创建、关闭时显式 `Destroy()`，不保留隐藏 WebView。**
+- 结论先行：**整体重写 UI 层为 MyGo 原生 UI；Markdown 与文本编辑统一使用 `ui/richtext`；HTML 预览使用 `mygo.WebView`，按需懒创建、关闭时显式 `Destroy()`，不保留隐藏 WebView。持久化只保留全局 `~/.veda/settings.json`，除它之外的 `~/.veda` 数据存储全部移除，工作区私有设置一并移除。**
 
 ---
 
@@ -19,16 +19,18 @@
 4. HTML 预览改用 `mygo.WebView`：
    - **懒加载**：只有实际显示 HTML 预览时才创建 WebView。
    - **生命周期**：HTML 文档关闭、退出预览、进入编辑态或窗口关闭时销毁 WebView；不保留隐藏的 WebView 实例，最后一个 WebView 销毁后系统 WebView 引擎随之退出。
-5. 保持现有磁盘数据完全兼容：`~/.veda` 目录结构、JSON 字段、`file-index.json` UUID、设置覆盖层、会话/布局、锁定状态、更新缓存都不做破坏性变更。
-6. 保持现有核心产品行为：多窗口、单实例、文件关联、拖拽导入、文件树操作、标签页、自动保存、只读锁、工作区搜索、当前文件查找、主题/多语言/快捷键、资源目录与图片导入、自动更新。
+5. **精简持久化**：删除除 `~/.veda/settings.json` 之外的所有 `~/.veda` 数据存储与启动迁移；删除工作区私有设置及“全局/工作区作用域”机制。`settings.json` 只保存一份全局设置。
+6. 保持核心产品行为：多窗口、单实例、文件关联、拖拽导入、文件树操作、标签页、自动保存、只读模式、工作区搜索、当前文件查找、主题/多语言/快捷键、资源目录与图片导入、自动更新。
 
 ### 1.2 非目标（本次重构不做）
 
-- 不改文档存储格式，不引入私有 Markdown 扩展或数据库。
+- 不改 Markdown 文档存储格式，不引入私有 Markdown 扩展。
+- 不做会话恢复（`session.json`）、窗口/布局/标签页恢复（`layout.json`）、每文件只读状态持久化（`locks.json`）、文件 UUID 索引与配置路径重写（`file-index.json` 等）、旧数据迁移、工作区注册表（`workspace.json`）、更新检查缓存与 `~/.veda/updates` 下载目录。
+- 不读取、不生成、不迁移上述已废弃数据文件；旧版本遗留文件不主动删除（只不再使用），应用只写 `~/.veda/settings.json`。
 - 不新增云同步、账号、协作等在线能力。
-- 不调整主要产品交互（除因 MyGo 能力边界必须变化的细节，需在实现阶段逐项确认）。
-- 不在第一阶段重写文件系统/搜索/更新内部算法，优先复用并补测试。
+- 不调整主要产品交互（除因去除上述持久化/工作区设置及 MyGo 能力边界必须变化的细节）。
 - 不引入移动端（iOS/Android）目标。
+- 单文件窗口的资源目录不再落在 `~/.veda/assets`（避免在 `~/.veda` 产生第二个数据目录），改为相对文件所在目录解析（见 5.9）。
 
 > 注：README 目前声明仅支持 macOS 12+ / Windows；MyGo 的 macOS 最低版本为 **13.0**，且 Go 版本要求提升到 **1.27.3+**（当前 `go.mod` 为 1.25）。这是明确的平台基线变化，需要在发布说明中注明。
 
@@ -52,6 +54,8 @@
   - `internal/platform`、`internal/jsonutil`：平台进程属性与原子 JSON 写入。
 
 ### 2.2 后端能力与关键行为
+
+> 本节记录的是重构前旧实现的行为；其中与 `~/.veda` 持久化、工作区设置、会话/布局/锁/索引/迁移相关的部分属于**本次要删除的能力**，目标设计见第 5、7、8 节。
 
 #### 入口 / 生命周期（`main.go`、`internal/app/external_open.go`、`window.go`）
 
@@ -167,6 +171,8 @@
 
 ### 2.3 前端能力与行为清单
 
+> 下表中与工作区设置/作用域切换、跟随全局、迁移遮罩、布局/标签恢复相关的条目属于旧行为，本次重构删除或简化；全局设置页保留通用/Markdown/HTML/快捷键/关于中的其余功能。
+
 | 区域 | 文件 | 关键行为 |
 | --- | --- | --- |
 | 启动与全局壳 | `App.tsx` | 迁移遮罩轮询（280ms）；启动页（打开文件/文件夹、拖拽打开）；文件/目录工作区；全局快捷键（搜索当前/工作区/关闭标签，关闭最后一个标签后再按关闭窗口）；HTML 预览 iframe 的 `postMessage` 快捷键转发；模态/搜索/拖拽状态 |
@@ -184,18 +190,19 @@
 | 更新 | `lib/UpdateContext.tsx`、`UpdateButton.tsx` | 轮询状态；下载完成显示左下角入口，打开设置“关于” |
 | i18n/主题/样式 | `lib/i18n.ts`、`index.css`、`public/md-themes/veda.css` | zh-CN/en 约 200+ key；浅/深 CSS 变量；模态与拖拽动画；Vditor 主题定制；24 项 Markdown 样式映射为 CSS 变量 |
 
-### 2.4 需要保持的不变量（迁移验收基线）
+### 2.4 目标验收不变量（重构后）
 
-1. `~/.veda` 所有 JSON 结构与字段命名不变，旧数据可直接打开；迁移逻辑不重复执行。
-2. 文件身份按 UUID 跟随重命名/移动；回收站保留编号；重写所有相关配置。
-3. 最后关闭的窗口决定 `session.json`；启动恢复受 `startup` 设置控制。
-4. 编辑自动保存 700ms；重命名/移动/删除涉及已打开文档前先保存；关闭标签先保存。
-5. `autoReadonly` 语义与每文件锁持久化不变；只读 HTML 才可预览，编辑态回到源码。
+1. **持久化仅限 `~/.veda/settings.json`**：应用不创建/读取/写入其它 `~/.veda` 文件或子目录；不启动数据迁移，不做旧数据迁移或 `~/.marknote` 迁移。
+2. `settings.json` 只有一份全局设置，不存在工作区覆盖层、全局/工作区作用域或“跟随全局”逻辑；加载旧全局 `settings.json` 时兼容已有字段，缺失字段用默认值补齐。
+3. 不恢复上次会话、不恢复标签页/侧边栏宽度/大纲宽度/窗口几何；每次启动显示启动页，除非命令行/文件关联/二次启动指定了目标。
+4. 不持久化只读状态；`autoReadonly` 仅决定打开文档时的初始只读状态，用户切换只读仅在当前窗口/标签运行期间有效；只读 HTML 才可预览，进入编辑态回到源码。
+5. 编辑自动保存 700ms；重命名/移动/删除涉及已打开文档前先保存；关闭标签前保存。
 6. 查找当前文件用内存草稿（含未保存变更），工作区搜索读磁盘。
-7. 资源目录必须位于配置根目录内；单文件模式资源目录相对 `~/.veda`；图片导入限制 32MB。
+7. 资源目录必须在配置根目录内；目录窗口相对工作区根目录，单文件窗口相对该文件所在目录；图片导入限制 32MB。
 8. 预览只提供白名单资源，不可越出允许根目录；工作区预览根为工作区，单文件为文件所在目录。
 9. 单实例与外部打开参数/初始窗口占用/防重复打开语义不变。
-10. 现有 130 个 Go 测试中可复用的部分应全部移植通过，并新增原生 UI/WebView 生命周期测试。
+10. 重命名/移动/删除只做磁盘操作与当前内存状态更新，不再维护/重写 `file-index.json` 或任何 `~/.veda/**/*.json` 路径。
+11. 现有 Go 测试中与 `store/files/search/version/update/settings` 相关的保留测试应通过（删除已废弃的索引/迁移/布局/锁/会话/工作区设置测试），并新增原生 UI/WebView 生命周期测试。
 
 ---
 
@@ -231,7 +238,7 @@
 
 | 旧实现 | 新实现 | 说明 |
 | --- | --- | --- |
-| `main.go` Wails 初始化 | `main.go` + `mygo.App` | `WhenReady` 创建窗口；启动迁移、菜单、更新调度、单实例、文件打开 |
+| `main.go` Wails 初始化 | `main.go` + `mygo.App` | `WhenReady` 创建窗口；菜单、更新调度、单实例、文件打开；无启动迁移 |
 | `application.App` / 窗口 | `mygo.Window` + `WindowOptions{Content: ...}` | 所有窗口用原生 UI；标题栏可继续自绘（`TitleBarStyle: TitleBarHiddenInset` 或 `TitleBarHidden` + `c.TitleBar()`） |
 | Wails `AppService` 绑定 API | Go 内部控制器/服务包直接调用 | 无 IPC、无 TS 绑定；后台任务结束后通过信号更新 UI（主线程约束） |
 | React 壳/侧边栏/标签 | `internal/ui/*` 原生视图 | 使用信号/`Show`/`For`/`Dynamic`/`List`/`Tree` 等 |
@@ -239,13 +246,15 @@
 | textarea 文本查看器 | `richtext.Editor` + `NewText` + `NoMarkdown: true` | 等宽字体、只读/可编辑、查找定位 |
 | HTML iframe + `/__preview/` 中间件 | `mygo.WebView` + `mygo.Protocol`（或本地回环服务）+ `Untrusted` | 懒创建、显式销毁；路径白名单与根目录校验沿用 |
 | `/__media/` 路由 | 本地文件解码 / 受控协议 / 直接读取 | 图片用 `ui.DecodeImage`；视频用 `ui/video` 或协议/回环流；不再需要给前端暴露媒体 URL |
-| 前端设置/样式 CSS 变量 | 原生设置视图 + `richtext.Theme` + `s.Palette` | 设置 JSON 结构保留；样式映射见 5.4 |
+| 前端设置/样式 CSS 变量 | 原生设置视图 + `richtext.Theme` + `s.Palette` | 仅保留全局 `settings.json`；去掉工作区作用域/覆盖层；样式映射见 5.5 |
 | 前端 i18n map | Go `i18n` 消息目录或兼容 map | 建议 `locales/` + `mygo generate`；语言切换同步 `App.SetLocale` |
 | 前端快捷键监听 | `ui.Shortcut`/`OnKey` + 可配置匹配 + 菜单加速键 | 记录快捷键、冲突检测保留；HTML 预览内快捷键通过桥接回传 |
 | Wails 拖拽事件/JS 钩子 | `Element.OnFileDrop`/`OnFileDragOver`/`OnDataDrop` + `Element.Drag`/`OnDrop` | 保留拖入目标目录与复制/移动/询问流程 |
 | 前端窗口拖拽/双击最大化 | `Element.DragWindow()`/`OnWindowDoubleClick` 或系统标题栏 | 标签栏区域处理方式需按平台验证 |
 | 前端 `fetch`/`ExecJS` 持久化 | 直接调用 `store` | 后台写盘避免阻塞主线程 |
 | Wails `Dialog` | `mygo.App.Dialog` / `window` 文件对话框 | 标题/过滤器保留 |
+| `store` 其它持久化（session/layout/locks/file-index/workspace/migration） | 删除 | 仅保留 `store` 中的全局 Settings 读写 |
+| Wails `UniqueID` 单实例 | `RequestSingleInstanceLock`/`OnSecondInstance` | 标识保持 `com.jiangling.veda` |
 | Wails 浏览器打开 URL | `mygo.Shell.OpenExternal` 或系统能力 | 校验 http/https/mailto |
 | 自定义更新 | 第一阶段保留 `internal/update`（去掉框架依赖，改用 `App.Relaunch`/Quit） | 第二阶段评估迁移到 mygo 签名更新（见风险） |
 
@@ -254,15 +263,14 @@
 ## 4. 目标代码结构
 
 ```text
-main.go                        // 入口：版本初始化、迁移启动、单实例、文件/参数打开、mygo.App 启动
+main.go                        // 入口：版本初始化、单实例、文件/参数打开、mygo.App 启动
 mygo.json                      // 应用名/标识/版本/图标/文件关联/macOS 平台等（无前端构建）
 locales/                       // 可选：Go i18n 消息目录（zh-CN、en）
 resources/icon.png             // 应用图标（1024×1024）
 internal/
   app/                         // 应用控制器与系统集成（不再依赖 Wails）
     app.go                     // App 状态、依赖装配、启动/退出、更新调度
-    window.go                  // 窗口创建/恢复/布局/焦点/关闭/多窗口协调
-    session.go                 // session/layout 读写与窗口目标
+    window.go                  // 窗口创建/布局/焦点/关闭/多窗口协调（不持久化几何）
     external_open.go           // 文件关联/命令行/单实例/二次启动协调
     drops.go                   // 系统文件拖拽、导入决策与结果
     assets.go                  // 图片/资源保存（复用现有逻辑，去掉 base64 IPC）
@@ -270,32 +278,36 @@ internal/
     preview_bridge.go          // 预览页 → 原生快捷键/菜单桥
     update.go                  // 版本/关于/自动更新调度/状态快照
     media.go                   // 本地媒体解析与读取
-  model/                       // 持久化 JSON 类型（尽量原样保留）
-  store/                       // 原样保留（少量去 Wails 依赖）
-  files/                       // 原样保留
+  model/                       // 运行期/JSON 类型（移除 Session/Layout/Lock/DataMigration/Workspace 持久化类型）
+  store/                       // 极简：只保留全局 settings.json 读写（~/.veda/settings.json）
+    settings.go                // 全局设置默认值/解析/归一化/保存
+    path.go                    // 解析 ~/.veda/settings.json 路径（不创建其它文件）
+  files/                       // 原样保留（去掉对文件索引的调用）
   search/                      // 原样保留
-  update/                      // 保留检查/下载/安装逻辑，按 Go 1.27/mygo 适配
+  update/                      // 保留检查/下载/安装逻辑；无磁盘检查缓存；下载使用系统临时目录
   version/                     // 保留 semver；版本默认来源改为 mygo 构建信息或保留嵌入
-  jsonutil/                    // 原样保留
+  jsonutil/                    // 原样保留（仅 settings 等极少量写入）
   platform/                    // 原样保留（若移除 Linux 则保留无妨）
   ui/                          // 原生 UI 视图层（建议按下面拆分）
     app_view.go                // 窗口根视图、启动页、壳布局、全局快捷键/错误提示
     sidebar.go                 // 目录树、懒加载、右键菜单、重命名/新建/删除、拖拽
-    tabs.go                    // 标签条、排序、滚动/换行、关闭/恢复
-    document.go                // 单个文档状态机（加载/锁/保存/自动保存/查找/媒体/HTML 切换）
+    tabs.go                    // 标签条、排序、滚动/换行、关闭（不持久化/不恢复）
+    document.go                // 单个文档状态机（加载/运行期只读/保存/自动保存/查找/媒体/HTML 切换）
     markdown_editor.go         // Markdown richtext 集成、工具栏、图片、标题、查找高亮
     text_editor.go             // 纯文本/HTML 源码 richtext 集成
     html_preview.go            // WebView 懒加载宿主与销毁生命周期
     find.go                    // FindBar + 查找引擎桥接
     workspace_search.go        // 工作区搜索对话框
-    settings.go                // 设置对话框各页面与作用域
-    dialogs.go                 // 删除确认、拖拽复制/移动、远程图片、迁移遮罩
+    settings.go                // 设置对话框（仅全局作用域）
+    dialogs.go                 // 删除确认、拖拽复制/移动、远程图片
     theme.go                   // 设置 → Palette/richtext.Theme 映射
     i18n.go                    // 文案查找
     media_view.go              // 图片/视频查看
 ```
 
 **依赖方向**：`ui` 依赖 `app` 的控制器接口与 `store/files/search` 的只读/命令结果；`app` 不依赖 `ui` 具体组件，只通过接口或回调通知窗口刷新。所有磁盘/网络长任务放 goroutine，完成后通过 `win.Update`/`ui.Context.Post` 回到主线程更新信号。
+
+**持久化约束**：`store` 只暴露全局 `SettingsStore.Load/Save`，路径固定为 `~/.veda/settings.json`；禁止在 `~/.veda` 创建其它文件/目录。旧 `internal/store` 中的 `appdata.go`（旧目录迁移）、`fileindex.go`、`session.go`、`layout.go`、`locks.go`、`workspace.go`、`migration.go`、`config_rewrite.go` 全部删除。
 
 **线程规则**（MyGo 硬约束）：
 
@@ -311,11 +323,11 @@ internal/
 ### 5.1 入口、单实例与外部打开
 
 - `main.go`：
-  1. `store.StartDataMigration()`（保持最早）。
+  1. **不再调用** `store.StartDataMigration()`；不读取任何旧数据文件。
   2. 初始化版本（`mygo.App.SetVersion` / 保留 `internal/version`；发布流水线版本写入方案见 5.11）。
   3. `if !mygo.App.RequestSingleInstanceLock() { return }`。
   4. 注册 `App.OnSecondInstance`、`App.OnOpenFile`、`SetOpenFileExtensions(".md", ".markdown", ".txt", ".text")`，在 `Run` 之前注册以便接收启动文件。
-  5. `App.WhenReady`：设置菜单、启动更新调度、创建初始窗口（有启动目标则打开目标，否则按 `startup` 恢复 session 或启动页）。
+  5. `App.WhenReady`：设置菜单、启动更新调度、创建初始窗口（有启动目标则打开目标，否则直接显示启动页；不恢复上次会话）。
   6. `App.Run()`。
 - 外部打开协调器保留现有语义：
   - 记录初始窗口及是否可被冷启动文件事件占用；运行时就绪后清除占用标记。
@@ -325,9 +337,10 @@ internal/
   - macOS 保留 `RoleAppMenu`、`RoleEditMenu`、`RoleFormatMenu`、`RoleWindowMenu`、`RoleHelp` 等；Windows/Linux 避免窗口菜单自带 `CmdOrCtrl+W` 抢占标签关闭快捷键（可用自定义“窗口”子菜单放最小化/缩放）。
   - 文件菜单“保存”直接调用当前窗口控制器保存当前文档，不再靠派发 JS 事件；`CmdOrCtrl+S` 由菜单加速键或窗口 `OnKey` 处理，注意与 richtext 编辑快捷键不冲突。
   - 打开文件/文件夹对话框在 Go 中完成后直接在当前应用打开窗口。
-- 窗口恢复：
-  - MyGo `Window.StateKey` 可记住窗口状态，但 Veda 的窗口几何是按工作区保存在 `~/.veda/<uuid>/layout.json` 中，且需要多显示器 ID/名称匹配与工作区切换时应用布局。**保留现有 `model.WindowLayout`/`LayoutStore` 与 `clampLayoutToWorkArea` 算法**，在创建窗口时用 `WindowOptions` 的 `Width/Height/X/Y/Position/Maximized/FullScreen` 恢复，或创建后设置；窗口移动/缩放时记录 normal bounds，关闭时保存。
-  - 若发现 MyGo 自带 `StateKey` 与工作区几何冲突，为每个窗口设置唯一 `StateKey`（如工作区 UUID）并实现 `WindowStateStore` 映射，或完全关闭 StateKey 只用自有布局；需在 Phase 1 验证多显示器恢复效果。
+- 窗口尺寸与位置：
+  - **不恢复**历史窗口几何，不写 `layout.json`，也不设置 MyGo `WindowOptions.StateKey`（避免 MyGo 生成 `window-state.json` 等额外状态文件）。
+  - 普通窗口使用固定默认值 1200×800（最小 720×480）并居中；从父窗口打开的子目标窗口沿用现有 `spawnWindowLayout` 规则：取屏幕工作区 75%、相对父窗口中心向右下偏移 32，并 clamp 到工作区。
+  - 关闭窗口不再保存任何布局/会话；窗口只作为运行期对象存在。
 - 拖拽文件到启动页/单文件窗口：用根元素 `OnFileDrop`，逐项 `OpenTarget` 新窗口，保持“不改原文件”。
 
 ### 5.2 窗口壳与启动页
@@ -357,25 +370,25 @@ internal/
 
 ### 5.4 标签页与文档容器
 
-- 每窗口一个 `WindowState`：工作区（file/directory）、打开标签顺序、最近使用顺序、当前文档、每文档状态（`*richtext.Document`、内容、元信息、只读、dirty、保存状态、查找状态、HTML 预览状态、WebView 引用、加载错误）。
+- 每窗口一个运行期 `WindowState`：工作区（file/directory）、打开标签顺序、最近使用顺序、当前文档、每文档状态（`*richtext.Document`、内容、元信息、只读、dirty、保存状态、查找状态、HTML 预览状态、WebView 引用、加载错误）。所有状态仅在内存中存在，不持久化。
 - 标签栏：
   - 单行模式：`ScrollView` 横向滚动 + 左右箭头（按是否可滚动显示）；多行模式：自动换行。
   - 拖拽排序：标签 `Element.Drag(pathKey)` + `OnDrop` 计算插入槽位；或使用 `ui.TabsBase` 自定义；拖拽结束关闭可能触发 click 需同步验证。
   - 标签栏空白处可拖拽窗口/双击最大化；标签与按钮区域不参与。
-  - 恢复：从 `LayoutStore.Load` 取 `openTabs`/`activeTab`（已过滤不存在文件），叠加启动目标指定文件；按 `maxDocTabs` 用最近使用顺序淘汰（保持当前文档不被淘汰）。
-  - 保存布局：标签变化/当前标签变化后写 `SaveOpenTabs`（防抖或立即，拖拽中暂缓）。
+  - 启动：默认没有打开标签（启动页）；启动目标/文件关联打开后，仅打开该目标对应的文件；**不恢复**上次打开的标签页。
+  - 标签上限：仍按全局设置 `maxDocTabs` 用最近使用顺序淘汰（保持当前文档不被淘汰），仅作用于内存标签列表。
   - 关闭标签：先触发该文档保存（等待完成），若是 HTML 且持有 WebView 则 `Destroy()`；从顺序/最近列表移除并释放文档状态；若关闭的是当前标签，切到最近可用标签；无标签时显示空态；用户再次按“关闭标签”快捷键/无标签时关闭窗口。
-  - 路径重写：重命名/移动目录树条目后，已保存文档先落盘，再改写所有标签路径、文档状态、当前路径、工作区根路径、最近列表；重新加载受影响的文档（沿用现有逻辑）。
+  - 路径重写：重命名/移动目录树条目后，已保存文档先落盘，再改写当前内存中的标签路径、文档状态、当前路径、工作区根路径、最近列表；重新加载受影响的文档。**仅内存更新**，不写任何索引或配置文件。
 - 文档头部：
   - 左侧文件名 + 保存状态（保存中/已保存短暂提示）；右侧 HTML 预览/源码切换按钮、只读锁按钮。
   - 大纲面板开关按钮（面板被关闭后显示左侧悬浮把手）。
   - 标题栏拖拽安全区适配。
 - 文档加载/保存：
   - `Stat` 决定类型/可写/缺失；`ReadText` 读内容；错误/缺失/加载/不支持状态用原生文本展示。
-  - 只读锁：
-    - `autoReadonly` 为真：打开一律只读；切回编辑不持久化。
-    - 否则：`LockStore.Get` 读每文件状态（默认编辑）；切换时调 `LockStore.Save`。
-    - 文件不可写时锁按钮禁用。
+  - 只读模式（仅运行期，无持久化）：
+    - `autoReadonly`（全局设置）为真：打开文档默认只读；关闭窗口/标签后不记忆。
+    - `autoReadonly` 为假：打开文档默认可编辑；用户切换只读只影响当前文档对象，不写磁盘。
+    - 文件不可写时锁按钮禁用。不再有 `GetFileLock`/`SaveFileLock`、`locks.json`。
   - 自动保存：编辑 `OnChange` 更新内存值并设置 700ms 防抖保存；保存仅当 `editing && writable`；写入失败显示错误（不静默失败）；重命名/移动/删除前 `Save` 所有受影响文档；关闭标签/退出前保存。
   - 外部文件变化当前未监听；保持现状或列为后续增强。
 - 媒体文件：
@@ -401,7 +414,7 @@ internal/
 - 大纲面板：
   - 从 `doc.Text().Paragraphs()` 收集 `Heading > 0` 的段落及索引（用 `Memo` 跟随 `doc.Version()`）。
   - 点击调用 `doc.ScrollToParagraph(index, s.Start)`。
-  - 宽度 160–560 持久化；可关闭/重新打开；设置项 `showHeadingPanel` 控制首次显示。
+  - 宽度默认 224（拖动范围 160–560），**不持久化**；可关闭/重新打开；全局设置项 `showHeadingPanel` 控制新打开 Markdown 文档的初始显示状态。
 - 当前文件查找：
   - `ui.FindBar(finding, query, count, current)` 提供 UI；查询变化 120ms 防抖后调用 `internal/search.Content` 对当前 Markdown 文本（`doc.Text().Markdown()` 或纯文本）计算匹配。
   - 命中定位：将字节偏移转为 rune 偏移（`utf8.RuneCountInString` 前缀），在 `doc.Text().Paragraphs()` 中找到包含该偏移的段落及段内偏移；`doc.SetSelection(start, end)` + `doc.ScrollToParagraph(p, s.Center)`。
@@ -419,7 +432,7 @@ internal/
     - Phase 3：提供图片上下文菜单/工具栏“调整大小/对齐”对话框，或对独占段落的图片使用 `Attachment.Element(width)` 自定义块元素绘制图片 + 拖拽手柄（会失去与正文同行的编辑语义，需单独验证）。
     - Phase 5：如需拖拽手柄完整还原，评估扩展 `richtext`（给 MyGo 提 PR 或本地 patch，但会带来维护成本）。
   - 远程图片：`https/http` URL 只保留链接，不同步到资源目录；用 `ui/netimage.Load(url)` 异步加载为图像，加载中/失败显示占位（可用 `Attachment.Draw` 绘制占位与尺寸）；图片 URL 仍写入 Markdown。
-  - 保存时保持相对路径：插入时使用相对工作区（单文件模式相对资源目录）的 Markdown 路径；渲染时再解析本地绝对路径，不回写绝对路径。
+  - 保存时保持相对路径：目录窗口使用相对工作区根的 Markdown 路径；单文件窗口使用相对该文件所在目录的 Markdown 路径（不再使用 `~/.veda/assets`）；渲染时再解析本地绝对路径，不回写绝对路径。
 - 代码块语法高亮：
   - `richtext` 不会自动做语法高亮；用 `EditorOptions.Spans` 对 `ParagraphStyle.CodeBlock` 段落调用 `ui/syntax`（`syntax.LanguageNamed(st.CodeInfo)` / `Tokenizer`）按行/状态分词并返回带颜色 `ui.Span`；`SpansVersion` 在主题/设置变化时递增。需在 Phase 0 验证 `Spans` 输入 spans 的文本/段落拆分与性能（大代码块）。
   - 若不满足性能/效果，退化方案为无高亮/主题色纯文本代码块，并记录差异。
@@ -431,7 +444,7 @@ internal/
 - 样式设置映射到 `richtext.Theme`：
   - 可映射：Text/Muted/Link/Caret/Selection、CodeFont/CodeSize/Code/CodeBackground、CodeBlockBackground/CodeBlockRadius/CodeBlockPadding、TableBorder/TableHeaderBackground/TableCellPadding/TableSpacing、Headings[6]（Size/Weight/Color/LineHeight）、ParagraphSpacing、Indent/Marker/Checkbox/Checkmark、QuoteBar/QuoteText/QuoteBarWidth、Padding。
   - 部分映射：paragraph 字号/字体/颜色；strong/emphasis/strikethrough/link/inlineCode 只能影响文档属性/Spans/全局主题，无法在 `Theme` 中逐项设置字体族/粗斜体开关；有序/无序/任务列表颜色可部分映射到 Marker/Text/QuoteText。
-  - 现有 JSON 的 24 项样式字段全部保留读写；不支持的字段在设置 UI 中标注“当前渲染器不支持”或禁用，避免用户设置无效却不自知。是否扩展 MyGo 接口留作开放决策。
+  - 现有 JSON 的 24 项样式字段在 `settings.json` 中继续保留读写（向后兼容）；不支持的字段在设置 UI 中标注“当前渲染器不支持”或禁用，避免用户设置无效却不自知。是否扩展 MyGo 接口留作开放决策。
 
 ### 5.6 纯文本与 HTML 源码编辑器（`ui/richtext`）
 
@@ -508,9 +521,11 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
 
 ### 5.9 拖拽、图片导入与文件操作
 
+- 资源目录：全局设置 `resourceDirectory` 对所有工作区生效；目录窗口写入 `<workspace>/<resourceDirectory>`，单文件窗口写入 `<fileDir>/<resourceDirectory>`；资源目录必须位于对应根目录内。不再有工作区覆盖设置，也不再向 `~/.veda/assets` 写入。
+
 - 系统拖入：
   - 每个可落点元素（启动页、目录树行、编辑区、根容器）注册 `OnFileDragOver`（显示/隐藏提示层，可读取 `transfer.Offer.Files` 名称）与 `OnFileDrop`（得到路径列表）。
-  - 目录窗口按落点目录 + 全局/工作区拖拽模式执行复制/移动/询问；单文件窗口逐个新开窗口。
+  - 目录窗口按落点目录 + 全局拖拽模式执行复制/移动/询问；单文件窗口逐个新开窗口。
   - 不再需要 `data-drop-dir` HTML 属性；落点目录由元素回调闭包直接传入。
   - 拖拽提示层用原生 `ui.Box` 叠加（绝对定位/overlay），显示目标目录名。
 - 树内拖拽用 MyGo 类型化拖放，不复用系统文件拖拽 MIME。
@@ -519,16 +534,19 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
 
 ### 5.10 设置、主题、i18n
 
+- **只保留全局 `~/.veda/settings.json`**：
+  - 删除工作区设置文件、工作区覆盖层、`SettingsBundle{Global, Workspace, WorkspaceExists}`、全局/工作区作用域切换、“跟随全局”重置操作、`settingsDiff`/overlay 写入逻辑。
+  - `settings.json` 即一份完整的 `model.AppSettings` JSON；加载时按现有默认值逐字段归一化/补齐缺失字段；保存时整体写回该文件。
+  - 已有旧全局 `settings.json` 可直接兼容读取；旧 `~/.veda/<uuid>/settings.json` 与其它旧数据文件不再读取。
 - 设置对话框（`ui.Dialog` 或独立模态窗口）：
-  - 全局/工作区切换（无工作区时禁用工作区）；每个可覆盖字段“跟随全局”重置操作（现有逻辑）。
   - 页面：通用、Markdown、HTML、快捷键（录制/冲突/清空/恢复默认）、关于。
+  - 移除通用页中的“启动方式”（`startup`）设置项（没有 session 可恢复，启动固定显示启动页或命令行/文件关联目标）；`autoReadonly` 保留为“打开文档默认只读”的全局设置（不再持久化每文件状态）；其余全局字段保留：主题、语言、最大标签数、标签布局、拖拽模式、资源目录、显示资源目录、自动检查更新。
   - 控件映射：`ui.Segmented`/`ui.Select`/`ui.Switch`/`ui.TextInput`/`ui.Slider`/数字输入、颜色输入（若 MyGo 无原生取色器则用十六进制文本框 + 预览色块 + 支持 transparent）、字体预设下拉。
-  - 保存：280ms 防抖写 `store.Settings.Save`；切换/关闭前 flush；保存失败提示。
+  - 保存：280ms 防抖写 `store.Settings.Save`；切换/关闭前 flush；保存失败提示。重置分类默认值只作用于全局设置。
   - 主题：`Theme.SetSource`/应用主题状态 + 自定义 `s.Palette`/`richtext.Theme` 映射；浅/深/跟随系统，设置变化即时生效。
-  - 设置 JSON 结构与默认值不变；`startup`/`autoCheckUpdates` 仅全局。
 - i18n：
   - 现有 zh-CN/en 文案迁到 Go 消息目录（建议 `locales/zh-CN.json`、`locales/en.json` + `mygo generate`）或保留简单 Go map 实现；需要覆盖约 200+ 文案。
-  - 语言设置变化时更新应用语言并调用 `mygo.App.SetLocale`（让 MyGo 内置控件文案同步）；注意当前设置支持工作区覆盖语言，MyGo 的 `SetLocale` 是应用级的，若工作区语言与全局不同需评估：要么应用级取全局、要么在视图中自行用自定义文案替代内置控件/统一应用级并说明差异。在实现前确认此兼容性取舍。
+  - 语言只存在于全局设置；语言设置变化时更新应用语言并调用 `mygo.App.SetLocale`（让 MyGo 内置控件文案同步），不再存在工作区级语言的冲突问题。
 - 快捷键：
   - 保留 3 个可配置命令与默认值/冲突检测/录制 UI。
   - 实现：根元素 `OnKey`（或动态安装的 window `ui.Shortcut`）按当前配置匹配；弹窗打开/录制中禁用；关闭标签快捷键在无标签时关闭窗口；HTML 预览通过桥接触发同一调度。
@@ -550,6 +568,7 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
   - 用 `go tool mygo dev` / `go tool mygo build`；CI 去掉 Node/Wails 安装，固定 Go 1.27.3+，安装/固定 mygo CLI（通过 `go get -tool` 或 go.mod tool）。
   - macOS 产物 `Veda.app` + `.dmg`；Windows `Veda.exe` + NSIS 安装包。产物命名/路径与现有 `internal/update` 的资产匹配规则（`Veda-<version>-macos-x64/arm64.dmg`、`.app.zip`、`-windows-x64-setup.exe`）对齐，或同步更新 `pickUpdateAsset`/发布工作流。
   - 图标、文件关联、签名/公证：迁移到 mygo 配置；Windows WebView2 运行时由 MyGo 安装包处理（需验证）。
+  - 更新缓存与下载：删除 `~/.veda/update-check.json` 与 `~/.veda/updates`。检查限流状态只保存在内存；安装包下载到系统临时目录（`os.MkdirTemp`，应用退出/安装完成后清理），不写入 `~/.veda`。
   - 删除构建资产 `build/` 中 Wails 专用 Taskfile/NSIS/dmg 脚本（保留需要的图标/签名/证书配置）；保留 LICENSE、README 更新。
 
 ### 5.12 需要删除/停用的旧代码
@@ -557,9 +576,12 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
 - `frontend/`（React、Vite、Vditor、Tailwind、bindings、静态资源、字体）；`main.go` 的 `//go:embed frontend/dist`。
 - `go.mod` 中 `github.com/wailsapp/wails/v3`；`wails3` CLI/Taskfile 构建链。
 - `internal/app` 中 `application`/`events` 引用、`ExecJS`、中间件挂载方式；重写为控制器。
+- `internal/store` 中除全局 `settings.json` 读写外的全部文件/逻辑：`appdata.go`（旧目录迁移）、`fileindex.go`、`session.go`、`layout.go`、`locks.go`、`workspace.go`、`migration.go`、`config_rewrite.go`、`store.go` 中 `RewritePaths`。
+- `internal/app` 中会话/布局/锁/迁移/文件索引/配置重写相关逻辑：`GetSession`/`SaveSession`、`GetLayout`/`SaveSidebarWidth`/`SaveHeadingPanelWidth`/`SaveOpenTabs`、`GetFileLock`/`SaveFileLock`、`GetDataMigrationState`/`RetryDataMigration`、`store.EnsureFileID(s)`/`MoveFileIndex`/`TransferFileIndex`/`RemoveFileIndex`/`EnsureFileTree`/`RewritePaths` 调用、`saveSessionTarget`/`persistWindow` 持久化部分。
+- `internal/model` 中已不再持久化的类型：`Session`/`Session` 相关文件、`WindowLayout`/`WorkspaceLayout`、`FileLockState`、`DataMigrationState`、`SettingsBundle`（可保留运行期 `OpenTarget` 结构）。
+- `internal/update` 中 `update-check.json` 缓存读写与 `~/.veda/updates` 目录清理逻辑（改为内存限流 + 系统临时目录）。
+- 前端迁移遮罩、设置作用域切换、跟随全局等 UI；前端测试/绑定测试 `TestBindingIDsMatchGeneratedFrontend` 改为控制器接口/行为测试。
 - `build/config.yml`、`build/darwin`/`windows`/`linux`/`ios`/`android` 中 Wails 专用构建脚本（按需保留图标/签名资源）。
-- 旧前端测试/绑定测试 `TestBindingIDsMatchGeneratedFrontend`（改为控制器接口/行为测试）。
-- `internal/app` 中仅供前端轮询的接口（合并为控制器方法/事件），但 `GetDataMigrationState`/重试逻辑保留（原生 UI 可轮询或通过 Go 回调，建议信号/事件）。
 
 ---
 
@@ -567,14 +589,15 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
 
 ### 6.1 可复用测试
 
-- `internal/store`、`internal/files`、`internal/search`、`internal/version` 测试基本原样保留；确保 Go 1.27 通过。
+- `internal/store`：只保留 `settings_test.go` 中与全局设置默认值/解析/归一化/保存相关的用例，删除工作区覆盖层、`SettingsBundle`、启动恢复、旧数据迁移、文件索引、会话、布局、锁、路径重写测试；新增“只写 `~/.veda/settings.json`，不产生其它文件”的测试。
+- `internal/files`、`internal/search`、`internal/version` 测试基本原样保留（删除与文件索引联动相关的 app 层测试）；确保 Go 1.27 通过。
 - `internal/app` 中纯逻辑测试保留并去 Wails 依赖：
-  - 窗口尺寸/屏幕匹配/clamp/spawn 计算（`window_test.go`）。
-  - 资源目录/图片导入/路径解析/`NormalizeResourceDirectory`（`assets_test.go`）。
+  - 窗口尺寸/clamp/spawn 计算（删除布局恢复/`matchSavedScreen` 持久化相关用例，保留工作区 spawn/clamp 算法测试）。
+  - 资源目录/图片导入/路径解析/`NormalizeResourceDirectory`（`assets_test.go`，单文件资源目录改为相对文件目录）。
   - 拖拽落点解析/模式回退/结果记录（`drops_test.go`，改为新控制器 API）。
   - 预览 URL/路由/注入/逃逸（`preview_test.go`，保留 HTTP handler 单元测试 + 新增协议/WebView 生命周期）。
-  - 文件索引/移动/路径重写/会话/layout 锁测试。
-- `internal/update` 测试保留（网络 mock、缓存、限流、资产选择、清理、安装脚本），适配版本来源与退出/重启接口。
+  - 删除文件索引/移动重写配置/会话/layout/锁/迁移测试。
+- `internal/update` 测试保留（网络 mock、ETag/内存限流、资产选择、临时目录清理、安装脚本），删除磁盘检查缓存与 `~/.veda/updates` 相关用例并改为临时目录。
 
 ### 6.2 新增测试
 
@@ -590,8 +613,8 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
   - handler 单测：根目录、逃逸、白名单、注入、CSP/headers、桥端点鉴权与 token 绑定。
   - `ui.Tester` 使用 `ui.TestWebView` 验证懒加载前无 WebView、显示后存在、关闭标签/切源码/解锁后销毁；`OnCleanup` 幂等。
   - 真实 GUI 手工/集成测试（macOS/Windows）：启动无 HTML 时不加载引擎；打开 HTML 预览才创建；关闭 HTML 后检查进程（`ps`/任务管理器/Activity Monitor）WebView 引擎进程退出；多个 HTML 标签开关；窗口关闭清理；快捷键从预览页转发。
-- **文件系统/拖拽集成**：临时目录测试导入复制/移动/冲突命名/索引 UUID/配置重写/回收站保留索引；树内移动；只读文件；资源目录边界。
-- **平台回归清单**：macOS（arm64/x64）、Windows x64：单实例/文件关联/双击打开、启动恢复、多显示器窗口布局、回收站/重启安装、拖拽复制/移动、剪贴板文件、标题栏/标签拖拽、输入法（中文 IME）、图片粘贴、查找/搜索、设置持久化与工作区覆盖、更新下载安装。
+- **文件系统/拖拽集成**：临时目录测试导入复制/移动/冲突命名、树内移动、只读文件、资源目录边界（目录窗口与单文件窗口）、重命名/移动只改磁盘与内存状态且不写任何 `~/.veda` 其它文件。
+- **平台回归清单**：macOS（arm64/x64）、Windows x64：单实例/文件关联/双击打开、启动页/无会话恢复、默认/子窗口定位与显示器 clamp、回收站/重启安装、拖拽复制/移动、剪贴板文件、标题栏/标签拖拽、输入法（中文 IME）、图片粘贴、查找/搜索、全局设置持久化（重启后保留）、不存在工作区覆盖设置、更新下载安装与临时文件清理、检查 `~/.veda` 只有 `settings.json`。
 
 ### 6.3 性能与资源验收
 
@@ -608,11 +631,11 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
 | 阶段 | 内容 | 主要产出 | 完成标准 |
 | --- | --- | --- | --- |
 | 0. 技术验证 Spike | MyGo 原生窗口跑通；`richtext` Markdown 往返/表格/图片/代码高亮/查找定位试验；`WebView` 懒创建/Destroy/进程退出验证；自定义协议 vs 回环方案验证；Go 1.27.3 + mygo CLI 打包验证 | `docs/spike-notes.md`（可附在 PR）+ 关键决策结论 | 已知缺口有明确方案；macOS 本机可运行与打包 |
-| 1. 基础骨架与数据层 | 替换 go.mod/入口/配置；迁移 store/files/search/version/update；外部打开/单实例/会话/布局；窗口创建 | 可启动空白原生窗口，能打开文件/目录并持久化 session | 现有 store/files/search/version/update 测试通过；单实例/文件关联可用 |
+| 1. 基础骨架与数据层 | 替换 go.mod/入口/配置；精简 store 为全局 `settings.json`；迁移 files/search/version/update；外部打开/单实例；窗口创建 | 可启动空白原生窗口，能打开文件/目录；仅写 `~/.veda/settings.json` | 设置测试与 files/search/version/update 测试通过；单实例/文件关联可用；`~/.veda` 只产生 settings.json |
 | 2. 原生壳 UI | 启动页、侧边栏树、标签栏、文档容器、删除/拖拽弹窗、主题/i18n 基础、全局快捷键 | 可浏览文件树、打开多个标签、新建/重命名/移动/删除、拖拽导入 | 文件管理与导航行为对齐现有前端；`ui.Tester` 覆盖核心交互 |
 | 3. 编辑器 | Markdown `richtext`（工具栏/快捷输入/样式主题/图片/标题/查找/只读/自动保存）；纯文本与 HTML 源码；嵌入图片; 查找/大纲 | `.md`/`.txt`/HTML 源码可完整编辑保存 | golden 往返测试通过；关键编辑流程手工验证 |
 | 4. HTML 预览 | 协议/回环资源服务、安全策略、WebView 懒加载/销毁状态机、快捷键桥、加载失败态 | HTML 预览可用且按生命周期释放引擎 | 关闭 HTML 后进程验证通过；安全用例通过 |
-| 5. 功能补齐 | 工作区搜索、设置完整页（含样式/快捷键/更新）、关于/更新、媒体查看、图片缩放/对齐、拖拽与剪贴板 parity、窗口/多显示器恢复 | 功能 parity | 平台回归清单（macOS/Windows）通过 |
+| 5. 功能补齐 | 工作区搜索、设置完整页（仅全局作用域，含样式/快捷键/更新）、关于/更新、媒体查看、图片缩放/对齐、拖拽与剪贴板 parity、窗口默认/子窗口定位 | 功能 parity | 平台回归清单（macOS/Windows）通过 |
 | 6. 清理与发布 | 删除 frontend/Wails 构建资产；更新 mygo.json/CI/发布资产命名；README/维护文档；签名打包；性能检查 | 新版本构建产物 | CI 三平台构建通过（按支持范围）；可发布 |
 
 建议每阶段合并前运行：`go test ./...`、`go vet ./...`、`mygo vet ./...`（若适用）以及针对真实窗口的启动冒烟（至少 macOS）。
@@ -623,27 +646,28 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
 
 ### 8.1 高风险
 
-1. **Markdown 往返保真度**：`richtext.ParseMarkdown` 与 `Text.Markdown()` 会规范化语法（列表缩进、围栏、转义、软换行等）；Veda 承诺“标准 Markdown、无私有格式”，但用户文件可能被重排格式。必须用 golden 语料验收，明确“语义保真即可”还是“格式尽量不变”；对无法表达的语法不能静默丢失（至少原文保留）。若保存后语义变化，应阻止自动保存或提示转换。
-2. **`richtext` 能力缺口**：
+1. **移除既有持久化后的体验变化**：不再恢复上次工作区/标签页/窗口位置、侧边栏与大纲宽度、每文件只读状态，也不再迁移旧版本数据；启动固定进入启动页。需确认产品接受这些行为；旧 `~/.veda` 文件保留不动但不再使用，应用只写 `settings.json`。单文件窗口资源目录落到文件所在目录（而非原 `~/.veda/assets`），需确认该路径变更。
+2. **Markdown 往返保真度**：`richtext.ParseMarkdown` 与 `Text.Markdown()` 会规范化语法（列表缩进、围栏、转义、软换行等）；Veda 承诺“标准 Markdown、无私有格式”，但用户文件可能被重排格式。必须用 golden 语料验收，明确“语义保真即可”还是“格式尽量不变”；对无法表达的语法不能静默丢失（至少原文保留）。若保存后语义变化，应阻止自动保存或提示转换。
+3. **`richtext` 能力缺口**：
    - 数学公式、Mermaid/PlantUML/流程图/callout、HTML 块等 Vditor 可渲染内容在 `richtext` 中无渲染支持（保留文本但不可视化）。需要产品决策：接受不渲染 / 用附件+渲染器（如 WebView/后续扩展） / 保留只读源码块。
    - 图片拖拽缩放与对齐手柄无内置实现；需要自定义控件/对话框或扩展 richtext。
    - 语法高亮需用 `Spans` + `ui/syntax` 自行实现，可能存在大代码块性能/语言覆盖差异。
    - 分割线、脚注、frontmatter 等需逐一验证往返与显示。
    - 自定义 24 项 Markdown 样式无法完整映射到 `richtext.Theme`；需要接受子集/扩展上游/本地 fork 的决策。
-3. **WebView 引擎生命周期与平台差异**：
+4. **WebView 引擎生命周期与平台差异**：
    - 必须确保创建入口唯一且销毁完整；任何额外 WebView/隐藏 WebView2（如 cookie API）都会让引擎常驻。
    - `Untrusted` 页面中快捷键桥需通过协议/回环端点触发应用逻辑，安全边界必须严谨（token 绑定、只读、不暴露文件）。
    - 自定义协议在 Windows WebView2 有响应缓冲/流式限制（大文件、`<video>` Range 最多 4MB/次）；Linux 自定义协议不支持媒体（若保留 Linux）。若预览需要音视频/大资源，优先本地回环 HTTP。
    - 现有 iframe sandbox 允许脚本/表单/弹窗/下载；WebView 的权限/导航/下载策略需逐项配置并对齐，避免放宽或收紧过度。
    - 多个 HTML 标签的预览状态保留 vs 销毁策略需确认（影响引擎常驻数量）。
-4. **平台基线与打包变化**：Go 1.27.3+、MyGo macOS 13+（当前 12+）；`mygo build` 产物名称/安装器/签名流程与 Wails 不同；CI 与更新资产匹配需同步修改，否则自动更新失效。
-5. **更新机制**：现有自研 GitHub 直链下载 + 安装脚本基于 dmg/zip/NSIS 资产名；MyGo 自带更新是签名 manifest/增量/安装窗口（`mygo.Updater`）。短期保留现有逻辑可减少范围，但需适配 `App.Version()`/退出重启/资产名/签名；长期迁移到 mygo 签名更新会改变发布流水线（需密钥/清单/构建上传），需单独决策。
-6. **Wails 行为 parity**：
-   - 多窗口/多显示器窗口几何恢复、窗口菜单加速键与自定义快捷键冲突。
+5. **平台基线与打包变化**：Go 1.27.3+、MyGo macOS 13+（当前 12+）；`mygo build` 产物名称/安装器/签名流程与 Wails 不同；CI 与更新资产匹配需同步修改，否则自动更新失效。
+6. **更新机制**：现有自研 GitHub 直链下载 + 安装脚本基于 dmg/zip/NSIS 资产名；MyGo 自带更新是签名 manifest/增量/安装窗口（`mygo.Updater`）。短期保留现有逻辑可减少范围，但需适配 `App.Version()`/退出重启/资产名/签名；长期迁移到 mygo 签名更新会改变发布流水线（需密钥/清单/构建上传），需单独决策。
+7. **Wails 行为 parity**：
+   - 多窗口/多显示器定位（仅默认/子窗口 spawn，不恢复历史几何）、窗口菜单加速键与自定义快捷键冲突。
    - 拖拽从系统进入时 MyGo `OnFileDrop` 的坐标/落点语义与现有 `DropTargetDetails` 不同，需要重新实现目标目录解析与提示层。
    - 文件剪贴板（Finder/Explorer 可粘贴）与回收站等平台行为需验证 MyGo Clipboard/保留 OS 实现。
    - 标题栏拖拽与标签拖拽手势冲突（当前 Wails 专门用 `InvisibleTitleBarHeight: 0` 规避）；MyGo 下需验证 `DragWindow` 区域与标签元素点击/拖拽。
-   - i18n 工作区级语言 vs MyGo 应用级 locale/内置控件文案：需统一策略。
+   - 已移除工作区设置后语言统一为全局，MyGo 应用级 locale 可直接对应，不再存在覆盖冲突。
 
 ### 8.2 待确认决策（实现前拍板）
 
@@ -655,7 +679,8 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
 6. 图片缩放/对齐是否必须保留拖拽手柄（决定是否使用自定义 Attachment.Element 或扩展 richtext）。
 7. 更新方案：Phase 1 保留现有自研更新并适配，还是直接切换到 mygo 签名更新插件？
 8. 是否允许为 HTML 预览启动本地回环 HTTP 服务（部分企业环境/防火墙可能敏感）。
-9. 工作区级语言设置与 MyGo 全局 locale 的取舍。
+9. 旧版本 `~/.veda` 中遗留的 session/layout/locks/file-index/workspace/update 等文件：保持原地不删（应用忽略），还是启动时提供一次性清理？
+10. 单文件窗口的资源目录改为相对文件所在目录是否可接受？（原实现位于 `~/.veda/assets`）
 
 ---
 
@@ -685,12 +710,12 @@ closed ──(用户首次显示预览)──> creating ──成功──> live
 | `internal/app/preview.go` | `/__preview/`、注入桥 | 改为协议/回环 handler + 新桥接 |
 | `internal/app/assets.go` | 图片导入/资源目录 | 复用逻辑，去掉 base64 入口 |
 | `internal/app/external_open.go` | 文件/命令行/二次启动协调 | 适配 MyGo 文件打开/单实例 |
-| `internal/app/migration.go` | 迁移状态 API | 保留，改由原生 UI 状态/信号读取 |
-| `internal/model/*.go` | 持久化/前端模型 | 保留（JSON 不变）；UI 模型另建 |
-| `internal/store/*.go` | 数据目录/索引/迁移/设置/布局/锁/路径重写 | 保留，回归测试 |
-| `internal/files/*.go` | 文件操作/系统集成/拖拽导入 | 保留，按需接 MyGo 剪贴板/对话框 |
+| `internal/app/migration.go` | 迁移状态 API | 删除 |
+| `internal/model/*.go` | 持久化/前端模型 | 移除已废弃持久化类型（Session/Layout/Lock/DataMigration/SettingsBundle）；settings 模型保留全局字段 |
+| `internal/store/*.go` | 数据目录/索引/迁移/设置/布局/锁/路径重写 | 仅保留全局 `settings.json` 读写；其余全部删除 |
+| `internal/files/*.go` | 文件操作/系统集成/拖拽导入 | 保留，按需接 MyGo 剪贴板/对话框；去掉索引调用 |
 | `internal/search/search.go` | 查找/工作区搜索 | 保留，接原生取消/并发 |
-| `internal/update/*.go` | 更新检查/下载/安装 | 保留检查下载；适配退出/重启与资产名 |
+| `internal/update/*.go` | 更新检查/下载/安装 | 保留检查下载；去掉磁盘检查缓存/`~/.veda/updates`，下载用系统临时目录；适配退出/重启与资产名 |
 | `internal/version/version.go` | semver/版本解析 | 保留比较；版本源对接 MyGo |
 | `internal/jsonutil` / `internal/platform` | 原子 JSON/平台属性 | 保留 |
 | `frontend/src/**` | React UI/编辑器/设置/i18n/CSS | 逐功能迁移到 `internal/ui`，随后删除 |
