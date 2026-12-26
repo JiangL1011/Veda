@@ -62,8 +62,10 @@ type DocState struct {
 		ReleasePreview(string)
 		OpenURL(string) error
 	}
-	path    string
-	tempDoc bool
+	path     string
+	tempDoc  bool
+	tempKey  string
+	tempName string
 
 	// 加载状态。
 	loaded     *ui.Signal[bool]
@@ -205,15 +207,19 @@ func (d *DocState) workspacePath() string {
 	return ""
 }
 
-func (d *DocState) initTemp() {
+func (d *DocState) initTemp(name string) {
+	if strings.TrimSpace(name) == "" {
+		name = d.w.tr("editor.untitled")
+	}
 	d.tempDoc = true
+	d.tempName = name
 	d.kind = "markdown"
 	d.isHTML = false
 	d.crlf = false
 	d.localAssets = nil
 	d.doc = richtext.NewDocument(richtext.ParseMarkdown(""))
 	d.lastSaved = ""
-	d.meta = &model.FileMeta{Name: d.w.tr("editor.untitled"), Kind: files.KindMarkdown, Writable: true, Exists: true}
+	d.meta = &model.FileMeta{Name: name, Kind: files.KindMarkdown, Writable: true, Exists: true}
 	d.writable.Set(true)
 	d.editing.Set(true)
 	d.dirty = true
@@ -225,11 +231,18 @@ func (d *DocState) initTemp() {
 	d.loaded.Set(true)
 }
 
-func (d *DocState) refreshTitle() {
-	name := fileBase(d.path)
-	if name == "" {
-		name = d.w.tr("editor.untitled")
+func (d *DocState) baseName() string {
+	if d.tempName != "" {
+		return d.tempName
 	}
+	if name := fileBase(d.path); name != "" {
+		return name
+	}
+	return d.w.tr("editor.untitled")
+}
+
+func (d *DocState) refreshTitle() {
+	name := d.baseName()
 	if d.dirtySig.Peek() {
 		name = "*" + name
 	}
@@ -244,10 +257,7 @@ func (d *DocState) displayName() string {
 			return v
 		}
 	}
-	name := fileBase(d.path)
-	if name == "" {
-		name = d.w.tr("editor.untitled")
-	}
+	name := d.baseName()
 	if d.dirtySig.Peek() {
 		return "*" + name
 	}
@@ -653,7 +663,7 @@ func (d *DocState) saveTempAs() error {
 	if pick == nil {
 		return errors.New("未配置保存对话框")
 	}
-	defaultName := d.w.tr("editor.untitled")
+	defaultName := d.baseName()
 	if d.w.win == nil {
 		path, err := pick(nil, defaultName)
 		if err != nil || strings.TrimSpace(path) == "" {
@@ -685,9 +695,12 @@ func (d *DocState) applySavePath(path string) error {
 	if err != nil {
 		return err
 	}
+	oldKey := d.tempKey
 	d.destroyPreview()
 	d.path = abs
 	d.tempDoc = false
+	d.tempKey = ""
+	d.tempName = ""
 	d.meta = &model.FileMeta{
 		Name:     filepath.Base(abs),
 		Path:     abs,
@@ -696,8 +709,8 @@ func (d *DocState) applySavePath(path string) error {
 		Writable: true,
 		Exists:   true,
 	}
-	if d.tabs != nil {
-		d.tabs.rekey(tempDocKey, abs)
+	if d.tabs != nil && oldKey != "" {
+		d.tabs.rekey(oldKey, abs)
 	}
 	d.writable.Set(true)
 	d.editing.Set(true)
@@ -771,6 +784,8 @@ func (d *DocState) rewritePathKeepDraft(newPath string) {
 	}
 	if d.tempDoc && d.path != "" {
 		d.tempDoc = false
+		d.tempKey = ""
+		d.tempName = ""
 	}
 	d.refreshTitle()
 	d.startExternalWatch()

@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -11,16 +14,30 @@ import (
 
 const tempDocKey = "veda://temporary-document"
 
+func tempDocKeyFor(seq int) string {
+	if seq <= 0 {
+		return tempDocKey
+	}
+	return fmt.Sprintf("%s:%d", tempDocKey, seq)
+}
+
+func numberedUntitledName(base string, n int) string {
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	return fmt.Sprintf("%s%d%s", stem, n, ext)
+}
+
 // TabsState 管理一个窗口的文档标签顺序与活动标签（仅运行期）。
 type TabsState struct {
 	w  *WindowState
 	ws *WorkspaceState
 
-	order  *ui.Signal[[]string]
-	recent *ui.Signal[[]string]
-	active *ui.Signal[string]
-	docs   map[string]*DocState
-	scroll *ui.ScrollState
+	order   *ui.Signal[[]string]
+	recent  *ui.Signal[[]string]
+	active  *ui.Signal[string]
+	docs    map[string]*DocState
+	scroll  *ui.ScrollState
+	tempSeq int
 }
 
 func newTabsState(w *WindowState) *TabsState {
@@ -66,13 +83,16 @@ func (t *TabsState) openFile(path string) {
 }
 
 func (t *TabsState) openTemp() {
-	key := tempDocKey
-	if _, ok := t.docs[key]; ok {
-		t.activate(key)
-		return
+	seq := t.tempSeq
+	t.tempSeq++
+	key := tempDocKeyFor(seq)
+	name := t.w.tr("editor.untitled")
+	if seq > 0 {
+		name = numberedUntitledName(name, seq)
 	}
 	d := newDocState(t, key)
 	d.path = ""
+	d.tempKey = key
 	t.docs[key] = d
 	t.order.Update(func(list []string) []string {
 		if slices.Contains(list, key) {
@@ -81,7 +101,7 @@ func (t *TabsState) openTemp() {
 		return append(append([]string(nil), list...), key)
 	})
 	t.activate(key)
-	d.initTemp()
+	d.initTemp(name)
 	t.prune()
 }
 
@@ -114,6 +134,10 @@ func (t *TabsState) rekey(from, to string) {
 	t.recent.Update(replace)
 	if t.active.Peek() == from {
 		t.active.Set(to)
+	}
+	if t.ws != nil && t.ws.tree != nil && t.ws.tree.selected.Peek() == from {
+		t.ws.tree.revealPath(to)
+		t.ws.tree.selected.Set(to)
 	}
 }
 

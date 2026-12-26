@@ -124,8 +124,12 @@ func (w *WindowState) setTarget(target *model.OpenTarget) {
 }
 
 func (w *WindowState) openTempDocument() {
-	target := &model.OpenTarget{Kind: "temp"}
 	apply := func() {
+		if ws := w.workspace.Peek(); ws != nil && ws.tabs != nil {
+			ws.tabs.openTemp()
+			return
+		}
+		target := &model.OpenTarget{Kind: "temp"}
 		w.workspace.Set(newWorkspaceState(w, target))
 	}
 	if w.win != nil {

@@ -41,6 +41,11 @@ func NewAppMenu(u *UI) *mygo.Menu {
 			{Label: tr("menu.newWindow", "新建窗口"), Accelerator: "CmdOrCtrl+Shift+N", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
 				u.OpenNewWindow(win)
 			}},
+			{Label: tr("menu.newTempDoc", "新建临时文档"), Accelerator: "CmdOrCtrl+N", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
+				if ws := u.windowForFocused(win); ws != nil {
+					ws.openTempDocument()
+				}
+			}},
 			{Label: tr("menu.openFile", "打开文件…"), Accelerator: "CmdOrCtrl+O", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
 				parent := win
 				go func() {

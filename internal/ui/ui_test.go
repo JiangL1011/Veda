@@ -1275,6 +1275,144 @@ func TestExternalFileOpenReusesTempDocumentWindow(t *testing.T) {
 	}
 }
 
+func TestFileMenuNewTempDocument(t *testing.T) {
+	u, _ := newTestUI(t)
+	menu := NewAppMenu(u)
+	var item *mygo.MenuItem
+	for _, top := range menu.Items() {
+		for _, sub := range top.Submenu {
+			if sub.Label == "新建临时文档" {
+				item = sub
+			}
+		}
+	}
+	if item == nil || item.Click == nil {
+		t.Fatal("file menu item for new temp document missing")
+	}
+	if item.Accelerator != "CmdOrCtrl+N" {
+		t.Fatalf("new temp document accelerator = %q", item.Accelerator)
+	}
+
+	w := newWindowState(u, nil, 1)
+	win := &mygo.Window{}
+	u.byWin[win] = w
+	item.Click(item, win)
+	ws := w.workspace.Peek()
+	if ws == nil || ws.target.Kind != "temp" {
+		t.Fatalf("menu click should open temp document, workspace=%+v", ws)
+	}
+	d := ws.tabs.docs[tempDocKey]
+	if d == nil || !d.tempDoc || d.path != "" {
+		t.Fatalf("temp document should stay in memory, doc=%+v", d)
+	}
+}
+
+func TestMultipleTempDocumentsInWindow(t *testing.T) {
+	u, _ := newTestUI(t)
+	w := newWindowState(u, nil, 1)
+
+	w.openTempDocument()
+	w.openTempDocument()
+	w.openTempDocument()
+	ws := w.workspace.Peek()
+	if ws == nil || ws.target.Kind != "temp" {
+		t.Fatalf("temp document workspace missing: %+v", ws)
+	}
+	keys := []string{tempDocKey, tempDocKeyFor(1), tempDocKeyFor(2)}
+	if got := ws.tabs.order.Peek(); !slices.Equal(got, keys) {
+		t.Fatalf("temp tab order = %v, want %v", got, keys)
+	}
+	names := []string{"*未命名.md", "*未命名1.md", "*未命名2.md"}
+	for i, key := range keys {
+		d := ws.tabs.docs[key]
+		if d == nil || !d.tempDoc || d.path != "" {
+			t.Fatalf("temp doc %s missing or persisted: %+v", key, d)
+		}
+		if got := d.title.Peek(); got != names[i] {
+			t.Fatalf("temp doc %s title = %q, want %q", key, got, names[i])
+		}
+	}
+	if ws.tabs.active.Peek() != tempDocKeyFor(2) {
+		t.Fatalf("latest temp doc should be active, active=%q", ws.tabs.active.Peek())
+	}
+}
+
+func TestWorkspaceTempDocumentsRespectMaxTabs(t *testing.T) {
+	u, a := newTestUI(t)
+	s, _ := a.Settings()
+	s.General.MaxDocTabs = 2
+	if _, err := a.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	u.settings.Set(s)
+	root := t.TempDir()
+	file := filepath.Join(root, "a.md")
+	writeFile(t, file, "a")
+	w := newWindowState(u, &model.OpenTarget{Kind: "directory", Path: root}, 1)
+	ws := w.workspace.Peek()
+	ws.tabs.openFile(file)
+
+	w.openTempDocument()
+	if got := ws.tabs.order.Peek(); len(got) != 2 || got[1] != tempDocKey {
+		t.Fatalf("temp doc should open in workspace window, order=%v", got)
+	}
+	if ws.target.Kind != "directory" || ws.target.Path != root || ws.tree == nil {
+		t.Fatalf("workspace state should be preserved: %+v", ws.target)
+	}
+
+	// 达到上限后再次新建临时文档，按工作区标签页替换逻辑淘汰最久未用的非活动标签。
+	w.openTempDocument()
+	if got := ws.tabs.order.Peek(); !slices.Equal(got, []string{tempDocKey, tempDocKeyFor(1)}) {
+		t.Fatalf("oldest tab should be replaced after reaching max tabs, order=%v", got)
+	}
+	if _, ok := ws.tabs.docs[file]; ok {
+		t.Fatal("workspace file tab should be evicted")
+	}
+	if ws.tabs.active.Peek() != tempDocKeyFor(1) {
+		t.Fatalf("new temp doc should be active, active=%q", ws.tabs.active.Peek())
+	}
+	if got := ws.tabs.docs[tempDocKeyFor(1)].title.Peek(); got != "*未命名1.md" {
+		t.Fatalf("second temp doc title = %q", got)
+	}
+}
+
+func TestSaveSecondTempDocumentRekeysCorrectTab(t *testing.T) {
+	u, _ := newTestUI(t)
+	outDir := t.TempDir()
+	target := filepath.Join(outDir, "note1.md")
+	var gotDefault string
+	u.pickSave = func(_ *mygo.Window, defaultName string) (string, error) {
+		gotDefault = defaultName
+		return target, nil
+	}
+	w := newWindowState(u, nil, 1)
+	w.openTempDocument()
+	w.openTempDocument()
+	ws := w.workspace.Peek()
+	d := ws.tabs.docs[tempDocKeyFor(1)]
+	if d == nil {
+		t.Fatal("second temp doc missing")
+	}
+	if err := d.SaveNow(); err != nil {
+		t.Fatal(err)
+	}
+	if gotDefault != "未命名1.md" {
+		t.Fatalf("default save name = %q, want 未命名1.md", gotDefault)
+	}
+	if ws.tabs.docs[target] != d {
+		t.Fatal("saved temp doc should be rekeyed to target path")
+	}
+	if _, ok := ws.tabs.docs[tempDocKeyFor(1)]; ok {
+		t.Fatal("old temp key should be removed after save")
+	}
+	if _, ok := ws.tabs.docs[tempDocKey]; !ok {
+		t.Fatal("first temp doc should remain open")
+	}
+	if !slices.Contains(ws.tabs.order.Peek(), tempDocKey) || !slices.Contains(ws.tabs.order.Peek(), target) {
+		t.Fatalf("tab order after saving second temp doc = %v", ws.tabs.order.Peek())
+	}
+}
+
 func TestExternalFileOpenSkipsWorkspaceWindow(t *testing.T) {
 	u, _ := newTestUI(t)
 	root := t.TempDir()
