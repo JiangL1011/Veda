@@ -2,7 +2,7 @@
   "name": "Veda",
   "slug": "veda",
   "identifier": "com.jiangling.veda",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "copyright": "© 2026 JiangL1011",
   "icon": "resources/icon.png",
   "out": "dist",
