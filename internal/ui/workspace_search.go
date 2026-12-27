@@ -415,7 +415,7 @@ func highlightLineSpans(text string, start, end int, base st.Attr) []ui.Span {
 	runes := []rune(text)
 	start = clampInt(start, 0, len(runes))
 	end = clampInt(end, start, len(runes))
-	mark := st.Of(base, st.Background(findMatchBackground), st.TextColor(findMatchTextColor), st.Radius(2))
+	mark := st.Of(base, st.Background(st.Palette.Selection))
 	out := make([]ui.Span, 0, 3)
 	if start > 0 {
 		out = append(out, ui.Span{Text: string(runes[:start]), Style: base})

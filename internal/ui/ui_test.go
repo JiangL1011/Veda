@@ -408,6 +408,9 @@ func TestFindAndHighlight(t *testing.T) {
 	// 视图挂载不产生未跟踪读取。
 	tt := ui.NewTester(func() { w.view() }, 1000, 700)
 	tt.Frame()
+	if !tt.HasExactText("关闭") || tt.HasExactText("完成") {
+		t.Fatalf("find bar should show 关闭 instead of 完成, texts=%v", tt.Texts())
+	}
 	assertClean(t, tt)
 }
 

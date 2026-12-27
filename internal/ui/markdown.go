@@ -122,8 +122,7 @@ func (d *DocState) spansForEditor(p int, st richtext.ParagraphStyle, spans []ui.
 		out = highlightCodeSpans(st.CodeInfo, out)
 	}
 	if d.highlightPara.Peek() == p {
-		out = applySpanHighlight(out, d.highlightStart.Peek(), d.highlightEnd.Peek(),
-			s.Of(s.Background(findMatchBackground), s.TextColor(findMatchTextColor)))
+		out = applySpanHighlight(out, d.highlightStart.Peek(), d.highlightEnd.Peek(), s.Background(s.Palette.Selection))
 	}
 	return out
 }

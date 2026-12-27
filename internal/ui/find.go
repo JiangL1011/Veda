@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -167,7 +168,7 @@ func (f *FindState) view() {
 			f.reveal(i)
 		}
 	})
-	ui.FindBar(f.open, f.query, func() int { return f.count.Get() }, f.current)
+	f.findBar()
 	ui.Show(func() bool { return f.open.Get() }, func() {
 		ui.Row().Style(
 			sFillRowTight(), s.Padding(2, 10), s.Gap(6), s.Align(s.Center), s.Background(s.Palette.Surface),
@@ -177,6 +178,80 @@ func (f *FindState) view() {
 			searchModeButton(f.d.w, ".*", f.useRegex, "search.regex", f.schedule)
 			ui.Text(func() string { return f.err.Get() }).Style(sFontSizeDanger())
 		})
+	})
+}
+
+// findBar 自绘查找栏：复用 MyGo 的查找交互，但把关闭按钮的文案交给应用文案控制。
+func (f *FindState) findBar() {
+	w := f.d.w
+	ui.Show(f.open, func() {
+		step := func(d int) {
+			if n := f.count.Peek(); n > 0 {
+				f.current.Set((f.current.Peek() + d + n) % n)
+			}
+		}
+		bar := ui.Row().Style(
+			s.Width(s.Fill), s.NoShrink(true), s.Padding(2, 10), s.Gap(6),
+			s.Align(s.Center), s.Background(s.Palette.Surface),
+		).Role(ui.RoleToolbar).Label(w.tr("find.title"))
+		bar.Children(func() {
+			in := ui.SearchField(f.query)
+			in.Label(w.tr("find.placeholder"))
+			in.Placeholder(w.tr("find.placeholder"))
+			in.OnTextKey(func(k ui.TextKey) bool {
+				if k.Key != ui.KeyEnter || (k.Mods != 0 && k.Mods != ui.Shift) {
+					return false
+				}
+				if k.Mods == ui.Shift {
+					step(-1)
+				} else {
+					step(1)
+				}
+				return true
+			})
+			in.Focus()
+			in.SetTextSelection(0, utf8.RuneCountInString(f.query.Peek()))
+			in.Style(s.Grow(1), s.MinWidth(100), s.MaxWidth(360))
+			ui.Text(func() string {
+				if f.query.Get() == "" {
+					return ""
+				}
+				n := f.count.Get()
+				if n == 0 {
+					return w.tr("find.noMatches")
+				}
+				return w.tf("find.matches", map[string]string{
+					"current": strconv.Itoa(f.current.Get() + 1),
+					"total":   strconv.Itoa(n),
+				})
+			}).Style(s.MinWidth(72), s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.NoWrap(true)).Role(ui.RoleStatus)
+			for _, item := range []struct {
+				glyph string
+				key   string
+				delta int
+			}{
+				{"↑", "find.previous", -1},
+				{"↓", "find.next", 1},
+			} {
+				label := w.tr(item.key)
+				ui.Button(item.glyph).Label(label).Tooltip(label).Style(toolBtn, s.MinWidth(32), s.Justify(s.Center)).
+					Disabled(func() bool { return f.count.Get() == 0 }).
+					OnClick(func() { step(item.delta) })
+			}
+			ui.Button(w.tr("find.close")).OnClick(func() { f.open.Set(false) })
+			ui.Shortcut(ui.Cmd, ui.KeyG, func() { step(1) })
+			ui.Shortcut(ui.Shift|ui.Cmd, ui.KeyG, func() { step(-1) })
+			ui.Shortcut(0, ui.KeyF3, func() { step(1) })
+			ui.Shortcut(ui.Shift, ui.KeyF3, func() { step(-1) })
+		})
+		bar.OnKey(func(k ui.KeyEvent) bool {
+			if k.Key == ui.KeyEscape && k.Mods == 0 {
+				f.open.Set(false)
+				return true
+			}
+			return false
+		})
+		ui.Box().Style(dividerH)
 	})
 }
 
