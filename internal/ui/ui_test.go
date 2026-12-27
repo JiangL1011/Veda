@@ -411,6 +411,53 @@ func TestFindAndHighlight(t *testing.T) {
 	assertClean(t, tt)
 }
 
+func TestFindHighlightOffsetsInMultibyteTableRow(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "Credentials.md")
+	writeFile(t, file, "# Credentials\n\n## GitHub\n\n### Token & ApiKey\n\n| 用途 | token |\n| --- | --- |\n| 萌宠小队开发 | ghp_fake_token |\n| Jenkins | github_pat_fake_token_for_test |\n")
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: file}, 1)
+	d := w.workspace.Peek().tabs.docs[file]
+	d.startFind()
+	d.find.query.Set("github")
+	d.find.compute()
+	if len(d.find.matches) != 2 {
+		t.Fatalf("matches = %d, want 2", len(d.find.matches))
+	}
+	d.find.reveal(1)
+	if got, want := d.highlightPara.Peek(), 5; got != want {
+		t.Fatalf("highlight paragraph = %d, want %d", got, want)
+	}
+	// "Jenkins\t" 占 8 个 rune，命中 "github" 位于 8..14。
+	if got, want := d.highlightStart.Peek(), 8; got != want {
+		t.Fatalf("highlight start = %d, want %d", got, want)
+	}
+	if got, want := d.highlightEnd.Peek(), 14; got != want {
+		t.Fatalf("highlight end = %d, want %d", got, want)
+	}
+}
+
+func TestSearchCurrentFileShortcutWorksWithoutEditorFocus(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "note.md")
+	writeFile(t, file, "alpha\n")
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: file}, 1)
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	tt.Frame()
+	// 清掉当前焦点，模拟用户点击了侧边栏/空白区域：快捷键仍需触发查找。
+	tt.SetFocused(false)
+	tt.Key(ui.Cmd, ui.KeyF)
+	d := w.workspace.Peek().tabs.docs[file]
+	if d == nil {
+		t.Fatal("document not opened")
+	}
+	if !d.find.open.Peek() {
+		t.Fatal("search current file shortcut should open the find bar regardless of focus")
+	}
+	assertClean(t, tt)
+}
+
 func TestCodeHighlightSpans(t *testing.T) {
 	spans := []ui.Span{{Text: "package main // hi"}}
 	out := highlightCodeSpans("go", spans)

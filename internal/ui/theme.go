@@ -13,6 +13,13 @@ const (
 	themeBackgroundCSS   = "light-dark(" + themeBackgroundLight + ", " + themeBackgroundDark + ")"
 )
 
+// 查找命中高亮：浅色主题用明黄底配深色文字，深色主题用更实的琥珀黄，
+// 确保在正文和代码块中都足够醒目且文字可读。
+var (
+	findMatchBackground = s.LightDark(s.RGBA(255, 193, 7, 0.50), s.RGBA(255, 193, 7, 0.78))
+	findMatchTextColor  = s.LightDark(s.Hex("#3a3733"), s.Hex("#1f1e1c"))
+)
+
 func vedaLightTheme() *ui.Theme {
 	t := *ui.LightTheme()
 	t.Background = s.Hex(themeBackgroundLight)

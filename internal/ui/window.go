@@ -166,6 +166,7 @@ func (w *WindowState) view() {
 		}
 	})
 	root.Children(func() {
+		w.registerWindowShortcuts()
 		ui.DynamicOn(func() int { return w.localeGen.Get() }, func(int) {
 			ui.Dynamic(func() {
 				ws := w.workspace.Get()
@@ -202,29 +203,53 @@ func (w *WindowState) view() {
 	})
 }
 
+// registerWindowShortcuts 把设置中的快捷键注册为窗口级快捷键：
+// 只要焦点还在应用内（包括未聚焦任何输入框、焦点在侧边栏或查找栏时）都会触发。
+func (w *WindowState) registerWindowShortcuts() {
+	ui.DynamicOn(func() string {
+		sc := w.u.settings.Get().Shortcuts
+		return sc.SearchCurrentFile + "\x00" + sc.SearchWorkspace + "\x00" + sc.CloseTab
+	}, func(string) {
+		sc := w.u.settings.Peek().Shortcuts
+		bindWindowShortcut(sc.SearchWorkspace, func() {
+			if w.settingsOpen.Peek() {
+				return
+			}
+			if ws := w.workspace.Peek(); ws != nil && ws.target.Kind == "directory" {
+				ws.openSearch()
+			}
+		})
+		bindWindowShortcut(sc.CloseTab, func() {
+			if w.settingsOpen.Peek() {
+				return
+			}
+			if ws := w.workspace.Peek(); ws != nil && ws.search != nil && ws.search.open.Peek() {
+				return
+			}
+			w.closeTabOrWindow()
+		})
+		bindWindowShortcut(sc.SearchCurrentFile, func() {
+			if w.settingsOpen.Peek() {
+				return
+			}
+			if ws := w.workspace.Peek(); ws != nil {
+				ws.startFindInActive()
+			}
+		})
+	})
+}
+
+func bindWindowShortcut(raw string, fn func()) {
+	ks := parseShortcut(raw)
+	if ks.IsZero() {
+		return
+	}
+	ui.Shortcut(ks.Mods, ks.Key, fn)
+}
+
 func (w *WindowState) handleKey(ev ui.KeyEvent) bool {
 	if w.settingsOpen.Peek() {
 		return false
-	}
-	s := w.u.settings.Peek()
-	if shortcutMatches(s.Shortcuts.SearchWorkspace, ev) {
-		if ws := w.workspace.Peek(); ws != nil && ws.target.Kind == "directory" {
-			ws.openSearch()
-		}
-		return true
-	}
-	if shortcutMatches(s.Shortcuts.CloseTab, ev) {
-		if ws := w.workspace.Peek(); ws != nil && ws.search != nil && ws.search.open.Peek() {
-			return false
-		}
-		w.closeTabOrWindow()
-		return true
-	}
-	if shortcutMatches(s.Shortcuts.SearchCurrentFile, ev) {
-		if ws := w.workspace.Peek(); ws != nil {
-			ws.startFindInActive()
-		}
-		return true
 	}
 	if ev.Key == ui.KeyS && (ev.Mods == ui.Cmd || ev.Mods == ui.Ctrl) {
 		w.saveActive()

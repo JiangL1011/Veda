@@ -132,7 +132,8 @@ func (f *FindState) reveal(i int) {
 	doc.SetSelection(startRune, endRune)
 	doc.ScrollToParagraph(para, s.Center)
 	// 计算段落内局部 rune 偏移用于 Spans 高亮。
-	pa, _ := doc.Text().ParagraphRange(para)
+	// ParagraphRange 接收的是全局 rune 偏移，而不是段落序号。
+	pa, _ := doc.Text().ParagraphRange(startRune)
 	localStart := startRune - pa
 	localEnd := endRune - pa
 	if localStart < 0 {
@@ -179,8 +180,8 @@ func (f *FindState) view() {
 	})
 }
 
-// applySpanHighlight 在段落 spans 中把 [start,end) rune 范围标上背景色。
-func applySpanHighlight(spans []ui.Span, start, end int, bg s.Color) []ui.Span {
+// applySpanHighlight 在段落 spans 中把 [start,end) rune 范围套上高亮样式。
+func applySpanHighlight(spans []ui.Span, start, end int, hl s.Attr) []ui.Span {
 	if start >= end {
 		return spans
 	}
@@ -204,7 +205,7 @@ func applySpanHighlight(spans []ui.Span, start, end int, bg s.Color) []ui.Span {
 		}
 		mid := sp
 		mid.Text = string(runes[a-spStart : b-spStart])
-		mid.Style = s.Of(mid.Style, s.Background(bg))
+		mid.Style = s.Of(mid.Style, hl)
 		out = append(out, mid)
 		if b < spEnd {
 			part := sp

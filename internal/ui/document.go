@@ -532,7 +532,7 @@ func (d *DocState) revealPendingMatch() {
 	para := strings.Count(content[:start], "\n")
 	d.doc.SetSelection(startRune, endRune)
 	d.doc.ScrollToParagraph(para, s.Center)
-	pa, _ := d.doc.Text().ParagraphRange(para)
+	pa, _ := d.doc.Text().ParagraphRange(startRune)
 	d.highlightPara.Set(para)
 	d.highlightStart.Set(max(0, startRune-pa))
 	d.highlightEnd.Set(max(0, endRune-pa))
