@@ -530,13 +530,10 @@ func (d *DocState) revealPendingMatch() {
 	startRune := utf8.RuneCountInString(content[:start])
 	endRune := utf8.RuneCountInString(content[:end])
 	para := strings.Count(content[:start], "\n")
+	// 跳转定位使用普通文本选择（可被鼠标重新框选/取消），不保留查找高亮。
+	d.clearHighlight()
 	d.doc.SetSelection(startRune, endRune)
 	d.doc.ScrollToParagraph(para, s.Center)
-	pa, _ := d.doc.Text().ParagraphRange(startRune)
-	d.highlightPara.Set(para)
-	d.highlightStart.Set(max(0, startRune-pa))
-	d.highlightEnd.Set(max(0, endRune-pa))
-	d.spansVersion.Update(func(v int) int { return v + 1 })
 }
 
 func (d *DocState) visibleText() string {

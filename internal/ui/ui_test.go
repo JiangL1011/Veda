@@ -563,17 +563,92 @@ func TestWorkspaceSearchAndJump(t *testing.T) {
 	if !tt.HasText("a.md") {
 		t.Fatalf("search dialog missing result row, texts=%v", tt.Texts())
 	}
-	ws.search.jump(items[0])
+	// 单击只选中结果项，不跳转。
+	if err := tt.Click("notes/a.md"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !ws.search.open.Peek() {
+		t.Fatal("single click should keep search dialog open")
+	}
+	if ws.tabs.active.Peek() == fileA || ws.tabs.docs[fileA] != nil {
+		t.Fatal("single click should not open target doc")
+	}
+	// 双击搜索结果应打开文档并定位命中位置。
+	rect, ok := tt.Find("notes/a.md")
+	if !ok {
+		t.Fatal("search result row missing")
+	}
+	tt.PressButton(rect.Center(), 0, 2)
+	tt.ReleaseButton(rect.Center(), 0)
 	tt.Frame()
 	if ws.tabs.active.Peek() != fileA {
-		t.Fatalf("jump should activate target doc, got %q", ws.tabs.active.Peek())
+		t.Fatalf("double click should activate target doc, got %q", ws.tabs.active.Peek())
 	}
 	d := ws.tabs.docs[fileA]
 	if d == nil || !d.loaded.Peek() {
-		t.Fatal("jumped doc not loaded")
+		t.Fatal("double clicked doc not loaded")
 	}
-	if d.highlightPara.Peek() < 0 {
-		t.Fatal("jumped doc should reveal/highlight match")
+	if a, z := d.doc.Selection(); a == z {
+		t.Fatal("double clicked doc should select match text")
+	}
+	if d.highlightPara.Peek() >= 0 {
+		t.Fatal("jump should not keep persistent search highlight")
+	}
+	// 已打开的标签页应复用，而不是新开标签。
+	openCount := len(ws.tabs.order.Peek())
+	ws.search.open.Set(true)
+	ws.search.startSearch()
+	tt.Frame()
+	rect, ok = tt.Find("notes/a.md")
+	if !ok {
+		t.Fatal("search result row missing after reopening")
+	}
+	tt.PressButton(rect.Center(), 0, 2)
+	tt.ReleaseButton(rect.Center(), 0)
+	tt.Frame()
+	if got := len(ws.tabs.order.Peek()); got != openCount {
+		t.Fatalf("should reuse open tab, got %d tabs want %d", got, openCount)
+	}
+	if ws.tabs.docs[fileA] != d {
+		t.Fatal("existing document state should be reused")
+	}
+	if a, z := d.doc.Selection(); a == z {
+		t.Fatal("reused doc should select match text")
+	}
+	if d.highlightPara.Peek() >= 0 {
+		t.Fatal("jump should not keep persistent search highlight")
+	}
+	assertClean(t, tt)
+}
+
+func TestWorkspaceSearchShortcutOpensDialog(t *testing.T) {
+	u, _ := newTestUI(t)
+	root := t.TempDir()
+	fileA := filepath.Join(root, "notes", "a.md")
+	writeFile(t, fileA, "# Alpha\n\nneedle here\n")
+	w := newWindowState(u, &model.OpenTarget{Kind: "directory", Path: root}, 1)
+	tt := ui.NewTester(func() { w.view() }, 1100, 760)
+	tt.Frame()
+	// 焦点不在编辑器上时快捷键也应打开全局搜索弹窗。
+	tt.SetFocused(false)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
+	tt.Frame()
+	ws := w.workspace.Peek()
+	if !ws.search.open.Peek() {
+		t.Fatal("CmdOrCtrl+Shift+F should open workspace search dialog")
+	}
+	ws.search.query.Set("needle")
+	ws.search.startSearch()
+	tt.Frame()
+	if !tt.HasText("a.md") {
+		t.Fatalf("search dialog missing result row, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("needle here") {
+		t.Fatalf("search dialog missing preview line, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("共 1 处匹配") {
+		t.Fatalf("search dialog missing match count, texts=%v", tt.Texts())
 	}
 	assertClean(t, tt)
 }

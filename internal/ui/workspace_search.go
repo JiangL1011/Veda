@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -93,6 +95,7 @@ func (s *WorkspaceSearchState) startSearch() {
 		s.result.Set(nil)
 		s.searchErr.Set("")
 		s.loading.Set(false)
+		s.active.Set("")
 		return
 	}
 	s.cancelSearch()
@@ -106,7 +109,7 @@ func (s *WorkspaceSearchState) startSearch() {
 		UseRegex:      s.useRegex.Peek(),
 		MaxMatches:    800,
 		MaxPerFile:    50,
-		ContextLines:  1,
+		ContextLines:  3,
 	}
 	workspace := ws.target.Path
 	s.loading.Set(true)
@@ -194,10 +197,14 @@ func (s *WorkspaceSearchState) jump(it wsSearchItem) {
 
 func (s *WorkspaceSearchState) view() {
 	ui.Dialog(s.open, func(panel ui.Element) {
-		panel.Style(st.Width(760), st.MaxWidth(st.Percent(92)), st.Height(560), st.MaxHeight(st.Percent(82)), st.Padding(0), st.Overflow(st.Clip)).Label(s.w.tr("search.workspaceTitle"))
+		panel.Style(
+			st.Width(780), st.MaxWidth(st.Percent(94)), st.Height(620), st.MaxHeight(st.Percent(88)),
+			st.Padding(0), st.Overflow(st.Clip), st.Background(st.Palette.Background), st.Radius(12),
+		).Label(s.w.tr("search.workspaceTitle"))
 		ui.Column().Style(fillCol).Children(func() {
-			// 搜索输入栏。
+			// 搜索栏：紧挨着搜索框上方与下方的标题栏和作用域标签栏均省略。
 			ui.Row().Style(st.Padding(12, 14), st.Gap(8), st.Align(st.Center), st.BorderWidth(0, 0, 1, 0), st.BorderColor(st.Palette.Border)).Children(func() {
+				ui.Icon(svgIcon("search")).Style(st.Width(15), st.Height(15), st.NoShrink(true), st.TextColor(st.Palette.TextMuted))
 				input := ui.TextInput(s.query).Placeholder(s.w.tr("search.workspacePlaceholder")).Style(st.Grow(1), st.MinWidth(0)).Label(s.w.tr("search.workspacePlaceholder"))
 				input.AutoFocus()
 				input.OnChange(func() { s.schedule() })
@@ -242,6 +249,21 @@ func (s *WorkspaceSearchState) view() {
 			}, func(a, b []wsSearchItem) bool {
 				return slices.EqualFunc(a, b, func(x, y wsSearchItem) bool { return x.ID == y.ID })
 			})
+			activeItem := ui.NewMemoFunc(func() wsActiveItem {
+				list := items.Get()
+				if len(list) == 0 {
+					return wsActiveItem{}
+				}
+				id := s.active.Get()
+				for _, it := range list {
+					if it.ID == id {
+						return wsActiveItem{Item: it, OK: true}
+					}
+				}
+				return wsActiveItem{Item: list[0], OK: true}
+			}, func(a, b wsActiveItem) bool {
+				return a.OK == b.OK && a.Item.ID == b.Item.ID
+			})
 			ui.Box().Style(st.Grow(1), st.Width(st.Fill), st.MinHeight(0)).Children(func() {
 				ui.Show(func() bool { return s.query.Get() == "" }, func() {
 					ui.Column().Style(centerCol).Children(func() {
@@ -254,26 +276,52 @@ func (s *WorkspaceSearchState) view() {
 						})
 					}, func() {
 						ui.Column().Style(fillCol).Children(func() {
-							list := ui.List(items, func(it wsSearchItem) string { return it.ID }, func(it wsSearchItem, r ui.ListRow) {
-								row := ui.Column().Style(st.Padding(6, 14), st.Gap(2), st.Width(st.Fill), st.Cursor(st.CursorPointer)).OnClick(func() {
-									s.active.Set(it.ID)
-								})
-								row.ContextMenu(func(m *ui.Menu) {
-									m.Item(s.w.tr("search.openMatch")).OnClick(func() { s.jump(it) })
-								})
-								row.Children(func() {
-									ui.Row().Style(st.Gap(8), st.Align(st.Center)).Children(func() {
+							// 上方结果列表。
+							ui.Box().Style(
+								st.Height(214), st.Width(st.Fill), st.NoShrink(true),
+								st.BorderWidth(0, 0, 1, 0), st.BorderColor(st.Palette.Border),
+							).Children(func() {
+								list := ui.List(items, func(it wsSearchItem) string { return it.ID }, func(it wsSearchItem, r ui.ListRow) {
+									// 单击由 List 自身选中当前项并更新下方预览，双击或回车通过
+									// OnActivate 跳转。
+									row := ui.Row().Style(
+										st.Padding(6, 14), st.Gap(12), st.Align(st.Center),
+										st.Width(st.Fill), st.Cursor(st.CursorPointer),
+									)
+									row.ContextMenu(func(m *ui.Menu) {
+										m.Item(s.w.tr("search.openMatch")).OnClick(func() { s.jump(it) })
+									})
+									row.Children(func() {
+										snippet := searchLineSnippet(it.Match)
+										ui.Spans(highlightLineSpans(snippet.Text, snippet.Start, snippet.End, st.Attr{})).Style(
+											st.Grow(1), st.MinWidth(0), st.SingleLine(true), st.FontSize(12),
+										)
 										rel := it.RelPath
 										if rel == "" {
 											rel = filepath.Base(it.Path)
 										}
-										ui.Text(rel).Style(st.FontSize(12), st.FontWeight(st.Medium), st.SingleLine(true), st.Grow(1))
-										ui.Text(strconv.Itoa(it.Match.Line+1)).Style(st.FontSize(11), st.TextColor(st.Palette.TextMuted))
+										// 不显式设置文字颜色，让路径和行号跟随列表行的
+										// 选中/聚焦配色，避免在深色选中背景上变黑。
+										ui.Text(rel).Style(
+											st.FontSize(12), st.NoShrink(true), st.SingleLine(true), st.MaxWidth(220),
+										)
+										ui.Text(strconv.Itoa(it.Match.Line)).Style(
+											st.FontSize(11), st.NoShrink(true),
+										)
 									})
-									ui.Text(strings.TrimSpace(it.Match.LineText)).Style(st.FontSize(12), st.TextColor(st.Palette.TextMuted), st.SingleLine(true))
-								})
-							}).Select(s.active).RowLabel(func(it wsSearchItem) string { return it.RelPath + ":" + it.Match.Match }).Label(s.w.tr("search.workspaceTitle")).Style(st.Grow(1), st.Width(st.Fill))
-							list.OnActivate(s.jump)
+								}).Select(s.active).RowLabel(func(it wsSearchItem) string {
+									return it.RelPath + ":" + strconv.Itoa(it.Match.Line) + ":" + it.Match.Match
+								}).Label(s.w.tr("search.workspaceTitle")).Style(st.Grow(1), st.Width(st.Fill))
+								list.OnActivate(s.jump)
+							})
+							// 下方当前命中位置的文件预览。
+							ui.Dynamic(func() {
+								act := activeItem.Get()
+								if !act.OK {
+									return
+								}
+								s.matchPreview(act.Item)
+							})
 						})
 					})
 				})
@@ -288,9 +336,154 @@ func (s *WorkspaceSearchState) view() {
 				}, func() {
 					ui.Text(s.w.tr("search.truncated")).Style(mutedText)
 				})
+				ui.Show(func() bool { return s.query.Get() != "" && len(items.Get()) > 0 }, func() {
+					ui.Text(func() string {
+						return s.w.tf("search.matchCount", map[string]string{"count": strconv.Itoa(len(items.Get()))})
+					}).Style(mutedText)
+				})
 				ui.Spacer()
 				ui.Button(s.w.tr("launch.close")).OnClick(func() { s.open.Set(false) })
 			})
 		})
+	})
+}
+
+type wsActiveItem struct {
+	Item wsSearchItem
+	OK   bool
+}
+
+type searchSnippet struct {
+	Text       string
+	Start, End int
+}
+
+// searchLineSnippet 去掉行首尾空白，并把命中的 rune 范围换算到裁剪后的文本。
+func searchLineSnippet(m model.SearchMatch) searchSnippet {
+	text := strings.TrimRight(m.LineText, "\r")
+	runes := []rune(text)
+	start, end := matchRuneRange(runes, m)
+	lead := 0
+	for lead < len(runes) && unicode.IsSpace(runes[lead]) {
+		lead++
+	}
+	trail := len(runes)
+	for trail > lead && unicode.IsSpace(runes[trail-1]) {
+		trail--
+	}
+	if lead == trail {
+		return searchSnippet{Text: strings.TrimSpace(text), Start: 0, End: 0}
+	}
+	start = clampInt(start-lead, 0, trail-lead)
+	end = clampInt(end-lead, start, trail-lead)
+	return searchSnippet{Text: string(runes[lead:trail]), Start: start, End: end}
+}
+
+func matchRuneRange(runes []rune, m model.SearchMatch) (int, int) {
+	start := m.Column - 1
+	if start < 0 {
+		start = 0
+	}
+	if start > len(runes) {
+		start = len(runes)
+	}
+	end := start + utf8.RuneCountInString(m.Match)
+	if m.EndLine == m.Line && m.EndColumn > 0 {
+		end = m.EndColumn - 1
+	}
+	if end < start {
+		end = start
+	}
+	if end > len(runes) {
+		end = len(runes)
+	}
+	return start, end
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// highlightLineSpans 把 [start,end) rune 范围套上命中高亮。
+func highlightLineSpans(text string, start, end int, base st.Attr) []ui.Span {
+	runes := []rune(text)
+	start = clampInt(start, 0, len(runes))
+	end = clampInt(end, start, len(runes))
+	mark := st.Of(base, st.Background(findMatchBackground), st.TextColor(findMatchTextColor), st.Radius(2))
+	out := make([]ui.Span, 0, 3)
+	if start > 0 {
+		out = append(out, ui.Span{Text: string(runes[:start]), Style: base})
+	}
+	if end > start {
+		out = append(out, ui.Span{Text: string(runes[start:end]), Style: mark})
+	}
+	if end < len(runes) {
+		out = append(out, ui.Span{Text: string(runes[end:]), Style: base})
+	}
+	if len(out) == 0 {
+		out = append(out, ui.Span{Text: text, Style: base})
+	}
+	return out
+}
+
+func (s *WorkspaceSearchState) matchPreview(it wsSearchItem) {
+	m := it.Match
+	base := filepath.Base(it.Path)
+	dir := filepath.Dir(it.RelPath)
+	ui.Column().Style(fillCol, st.MinHeight(0)).Children(func() {
+		// 预览文件标题。
+		ui.Row().Style(
+			st.Padding(8, 14), st.Gap(8), st.Align(st.Center), st.Width(st.Fill),
+			st.NoShrink(true), st.Background(st.Palette.Surface),
+		).Children(func() {
+			ui.Text(base).Style(st.FontSize(12), st.FontWeight(st.Medium), st.SingleLine(true))
+			if dir != "." && dir != "" && dir != "/" {
+				ui.Text(filepath.ToSlash(dir)).Style(st.FontSize(11), st.TextColor(st.Palette.TextMuted), st.SingleLine(true))
+			}
+			ui.Spacer()
+			ui.Text(it.RelPath).Style(st.FontSize(11), st.TextColor(st.Palette.TextMuted), st.SingleLine(true), st.MaxWidth(300))
+		})
+		ui.ScrollView().Style(st.Grow(1), st.Width(st.Fill), st.MinHeight(0)).Children(func() {
+			ui.Column().Style(st.Width(st.Fill), st.Padding(8, 0)).Children(func() {
+				lineBase := st.Of(st.FontSize(12), st.Font("monospace"))
+				startLine := m.Line - len(m.Before)
+				if startLine < 1 {
+					startLine = 1
+				}
+				for i, line := range m.Before {
+					s.previewLine(startLine+i, line, 0, 0, false, lineBase)
+				}
+				runes := []rune(strings.TrimRight(m.LineText, "\r"))
+				start, end := matchRuneRange(runes, m)
+				s.previewLine(m.Line, string(runes), start, end, true, lineBase)
+				for i, line := range m.After {
+					s.previewLine(m.Line+1+i, line, 0, 0, false, lineBase)
+				}
+			})
+		})
+	})
+}
+
+func (s *WorkspaceSearchState) previewLine(lineNo int, text string, start, end int, matched bool, base st.Attr) {
+	rowStyle := st.Of(st.Width(st.Fill), st.Direction(st.Horizontal), st.Align(st.Start), st.Gap(12), st.Padding(1, 14))
+	if matched {
+		rowStyle = st.Of(rowStyle, st.Background(st.Palette.SurfaceHover))
+	}
+	ui.Row().Style(rowStyle).Children(func() {
+		ui.Text(strconv.Itoa(lineNo)).Style(
+			st.Width(34), st.NoShrink(true), st.TextAlign(st.End), st.FontSize(11),
+			st.TextColor(st.Palette.TextMuted), st.Font("monospace"),
+		)
+		spans := []ui.Span{{Text: text, Style: base}}
+		if matched && len(text) > 0 {
+			spans = highlightLineSpans(text, start, end, base)
+		}
+		ui.Spans(spans).Style(st.Grow(1), st.MinWidth(0), st.SingleLine(true), st.FontSize(12), st.Font("monospace"))
 	})
 }
