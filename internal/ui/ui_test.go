@@ -9,8 +9,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
+	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
@@ -333,6 +335,80 @@ func TestMarkdownHeadingPanelClickScrollStable(t *testing.T) {
 		if box.Top < -1 || box.Top > 1 {
 			t.Fatalf("click %d: heading top = %v, want aligned near 0", i+1, box.Top)
 		}
+	}
+	assertClean(t, tt)
+}
+
+func TestMarkdownHeadingPanelClickFlashesHeading(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "note.md")
+	var sb strings.Builder
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&sb, "## Section %02d\n\nParagraph body number %d with some text.\n\n", i, i)
+	}
+	writeFile(t, file, sb.String())
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: file}, 1)
+	d := w.workspace.Peek().tabs.docs[file]
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	tt.Frame()
+	if d.headingFlashPara != -1 {
+		t.Fatalf("initial flash paragraph = %d, want -1", d.headingFlashPara)
+	}
+	if err := tt.Click("Section 08"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if d.headingFlashPara != 16 {
+		t.Fatalf("flash paragraph = %d, want 16", d.headingFlashPara)
+	}
+	// 渐入阶段：透明度从 0 平滑上升。
+	tt.Advance(120 * time.Millisecond)
+	if d.headingFlashAlpha <= 0 || d.headingFlashAlpha >= 1 {
+		t.Fatalf("fade-in alpha = %v, want between 0 and 1", d.headingFlashAlpha)
+	}
+	spans := d.spansForEditor(16, richtext.ParagraphStyle{Heading: 2}, []ui.Span{{Text: "Section 08"}})
+	if !st.Resolve(spans[0].Style).Background().IsSet() {
+		t.Fatal("flashing heading span should have a background")
+	}
+	plain := d.spansForEditor(17, richtext.ParagraphStyle{}, []ui.Span{{Text: "Paragraph body"}})
+	if st.Resolve(plain[0].Style).Background().IsSet() {
+		t.Fatal("non-flashing paragraph should not be highlighted")
+	}
+	// 峰值保持阶段。
+	tt.Advance(180 * time.Millisecond)
+	if d.headingFlashPara != 16 || d.headingFlashAlpha != 1 {
+		t.Fatalf("peak flash para=%d alpha=%v", d.headingFlashPara, d.headingFlashAlpha)
+	}
+	// 渐出阶段：透明度平滑下降后再清除。
+	tt.Advance(200 * time.Millisecond)
+	if d.headingFlashAlpha <= 0 || d.headingFlashAlpha >= 1 {
+		t.Fatalf("fade-out alpha = %v, want between 0 and 1", d.headingFlashAlpha)
+	}
+	tt.Advance(400 * time.Millisecond)
+	if d.headingFlashPara != -1 || d.headingFlashAlpha != 0 {
+		t.Fatalf("flash should clear, para=%d alpha=%v", d.headingFlashPara, d.headingFlashAlpha)
+	}
+	// 连续点击不同标题时，新闪烁应重新计时且不被旧定时器提前清除。
+	if err := tt.Click("Section 08"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	if err := tt.Click("Section 09"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if d.headingFlashPara != 18 {
+		t.Fatalf("flash paragraph = %d, want 18", d.headingFlashPara)
+	}
+	tt.Advance(300 * time.Millisecond)
+	if d.headingFlashPara != 18 || d.headingFlashAlpha <= 0 {
+		t.Fatalf("new flash cleared early, para=%d alpha=%v", d.headingFlashPara, d.headingFlashAlpha)
+	}
+	tt.Advance(600 * time.Millisecond)
+	if d.headingFlashPara != -1 {
+		t.Fatalf("flash should clear after restart, para=%d", d.headingFlashPara)
 	}
 	assertClean(t, tt)
 }

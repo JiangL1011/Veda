@@ -42,7 +42,45 @@ var (
 		Opacity:   true,
 		Pose:      true,
 	}
+
+	// 大纲跳转后正文标题的荧光底色闪烁：浅色主题用荧光黄绿，深色主题用荧光绿。
+	headingFlashBackground = s.LightDark(
+		s.RGBA(224, 255, 61, 0.72),
+		s.RGBA(96, 255, 84, 0.42),
+	)
 )
+
+const (
+	headingFlashFadeIn  = 180 * time.Millisecond
+	headingFlashHold    = 200 * time.Millisecond
+	headingFlashFadeOut = 420 * time.Millisecond
+	headingFlashTick    = 25 * time.Millisecond
+	headingFlashTotal   = headingFlashFadeIn + headingFlashHold + headingFlashFadeOut
+)
+
+// headingFlashLevel 返回闪烁高亮在 elapsed 时刻的强度（0 到 1），
+// 淡入淡出均使用平滑的缓动曲线。
+func headingFlashLevel(elapsed time.Duration) float32 {
+	ease := func(t float32) float32 {
+		t = max(0, min(t, 1))
+		return t * t * (3 - 2*t)
+	}
+	switch {
+	case elapsed <= 0:
+		return 0
+	case elapsed < headingFlashFadeIn:
+		return ease(float32(elapsed) / float32(headingFlashFadeIn))
+	}
+	elapsed -= headingFlashFadeIn
+	if elapsed < headingFlashHold {
+		return 1
+	}
+	elapsed -= headingFlashHold
+	if elapsed < headingFlashFadeOut {
+		return 1 - ease(float32(elapsed)/float32(headingFlashFadeOut))
+	}
+	return 0
+}
 
 const headingResizeHandleWidth = 5
 
@@ -110,6 +148,12 @@ type DocState struct {
 	highlightEnd   *ui.Signal[int]
 	spansVersion   *ui.Signal[int]
 
+	// 大纲跳转后正文标题的临时闪烁高亮。
+	headingFlashPara   int
+	headingFlashAlpha  float32
+	headingFlashGen    int
+	headingFlashCancel func()
+
 	pendingReveal *model.SearchMatch
 
 	// 外部文件监听与本地资源追踪。
@@ -130,36 +174,37 @@ func newDocState(tabs *TabsState, path string) *DocState {
 	settings := w.settings()
 	headOpen := settings.Markdown.ShowHeadingPanel
 	d := &DocState{
-		w:              w,
-		tabs:           tabs,
-		app:            w.app,
-		path:           path,
-		loaded:         ui.NewSignal(false),
-		missing:        ui.NewSignal(false),
-		loadErr:        ui.NewSignal(""),
-		generation:     ui.NewSignal(0),
-		editing:        ui.NewSignal(false),
-		writable:       ui.NewSignal(false),
-		status:         ui.NewSignal(docStatusIdle),
-		saveErr:        ui.NewSignal(""),
-		dirtySig:       ui.NewSignal(false),
-		title:          ui.NewSignal(fileBase(path)),
-		previewMode:    ui.NewSignal(false),
-		previewState:   ui.NewSignal(previewNone),
-		previewErr:     ui.NewSignal(""),
-		webView:        ui.NewSignal[ui.NativeWebView](nil),
-		headingOpen:    ui.NewSignal(headOpen),
-		headingWidth:   ui.NewSignal(float32(224)),
-		highlightPara:  ui.NewSignal(-1),
-		highlightStart: ui.NewSignal(0),
-		highlightEnd:   ui.NewSignal(0),
-		spansVersion:   ui.NewSignal(0),
-		linkOpen:       ui.NewSignal(false),
-		linkURL:        ui.NewSignal(""),
-		remoteOpen:     ui.NewSignal(false),
-		remoteURL:      ui.NewSignal(""),
-		remoteErr:      ui.NewSignal(""),
-		watch:          &docWatch{},
+		w:                w,
+		tabs:             tabs,
+		app:              w.app,
+		path:             path,
+		loaded:           ui.NewSignal(false),
+		missing:          ui.NewSignal(false),
+		loadErr:          ui.NewSignal(""),
+		generation:       ui.NewSignal(0),
+		editing:          ui.NewSignal(false),
+		writable:         ui.NewSignal(false),
+		status:           ui.NewSignal(docStatusIdle),
+		saveErr:          ui.NewSignal(""),
+		dirtySig:         ui.NewSignal(false),
+		title:            ui.NewSignal(fileBase(path)),
+		previewMode:      ui.NewSignal(false),
+		previewState:     ui.NewSignal(previewNone),
+		previewErr:       ui.NewSignal(""),
+		webView:          ui.NewSignal[ui.NativeWebView](nil),
+		headingOpen:      ui.NewSignal(headOpen),
+		headingWidth:     ui.NewSignal(float32(224)),
+		highlightPara:    ui.NewSignal(-1),
+		highlightStart:   ui.NewSignal(0),
+		highlightEnd:     ui.NewSignal(0),
+		spansVersion:     ui.NewSignal(0),
+		headingFlashPara: -1,
+		linkOpen:         ui.NewSignal(false),
+		linkURL:          ui.NewSignal(""),
+		remoteOpen:       ui.NewSignal(false),
+		remoteURL:        ui.NewSignal(""),
+		remoteErr:        ui.NewSignal(""),
+		watch:            &docWatch{},
 	}
 	d.find = newFindState(d)
 	return d
@@ -217,6 +262,7 @@ func (d *DocState) initTemp(name string) {
 	d.isHTML = false
 	d.crlf = false
 	d.localAssets = nil
+	d.stopHeadingFlash()
 	d.doc = richtext.NewDocument(richtext.ParseMarkdown(""))
 	d.lastSaved = ""
 	d.meta = &model.FileMeta{Name: name, Kind: files.KindMarkdown, Writable: true, Exists: true}
@@ -444,6 +490,7 @@ func (d *DocState) applyExternalLoad(res docLoadResult, force bool) {
 		d.previewMode.Set(false)
 	}
 	d.clearHighlight()
+	d.stopHeadingFlash()
 	d.spansVersion.Update(func(v int) int { return v + 1 })
 	d.generation.Update(func(v int) int { return v + 1 })
 	d.refreshTitle()
@@ -485,6 +532,7 @@ func (d *DocState) applyLoad(res docLoadResult) {
 		} else {
 			doc = richtext.NewDocument(richtext.NewText(res.content))
 		}
+		d.stopHeadingFlash()
 		d.doc = doc
 		d.lastSaved = res.content
 		editing := res.meta.Writable && !d.w.settings().General.AutoReadonly
@@ -744,6 +792,56 @@ func (d *DocState) clearHighlight() {
 	d.spansVersion.Update(func(v int) int { return v + 1 })
 }
 
+// flashHeading 在正文标题段落下显示短暂的闪烁底色高亮。
+func (d *DocState) flashHeading(para int) {
+	if d.closed || d.doc == nil {
+		return
+	}
+	ctx := ui.Current()
+	d.stopHeadingFlash()
+	gen := d.headingFlashGen
+	start := ctx.Now()
+	d.headingFlashPara = para
+	d.headingFlashAlpha = 0
+	d.spansVersion.Update(func(v int) int { return v + 1 })
+	var tick func()
+	tick = func() {
+		if d.closed || d.headingFlashGen != gen {
+			return
+		}
+		d.headingFlashCancel = nil
+		elapsed := ctx.Now().Sub(start)
+		if elapsed >= headingFlashTotal {
+			d.headingFlashPara = -1
+			d.headingFlashAlpha = 0
+			d.spansVersion.Update(func(v int) int { return v + 1 })
+			return
+		}
+		d.headingFlashAlpha = headingFlashLevel(elapsed)
+		d.spansVersion.Update(func(v int) int { return v + 1 })
+		delay := headingFlashTick
+		if remain := headingFlashTotal - elapsed; remain < delay {
+			delay = remain
+		}
+		d.headingFlashCancel = ctx.After(delay, tick)
+	}
+	d.headingFlashCancel = ctx.After(headingFlashTick, tick)
+}
+
+// stopHeadingFlash 取消大纲跳转的闪烁高亮与剩余定时器。
+func (d *DocState) stopHeadingFlash() {
+	d.headingFlashGen++
+	if d.headingFlashCancel != nil {
+		d.headingFlashCancel()
+		d.headingFlashCancel = nil
+	}
+	if d.headingFlashPara != -1 || d.headingFlashAlpha != 0 {
+		d.headingFlashPara = -1
+		d.headingFlashAlpha = 0
+		d.spansVersion.Update(func(v int) int { return v + 1 })
+	}
+}
+
 func (d *DocState) rewritePath(newPath string) {
 	if newPath == d.path {
 		return
@@ -806,6 +904,7 @@ func (d *DocState) dispose() {
 	if d.find != nil && d.find.timer != nil {
 		d.find.timer.Stop()
 	}
+	d.stopHeadingFlash()
 	d.destroyPreview()
 	d.stopExternalWatch()
 }

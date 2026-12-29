@@ -405,6 +405,7 @@ func (d *DocState) headingPanelView() {
 						).OnClick(func() {
 							if d.doc != nil {
 								d.doc.ScrollToParagraph(h.Index, s.Start)
+								d.flashHeading(h.Index)
 							}
 						})
 					})
