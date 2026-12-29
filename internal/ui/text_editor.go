@@ -3,12 +3,11 @@ package ui
 import (
 	"runtime"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 )
 
-func (d *DocState) textEditor(editing bool, styleWidth s.Attr) {
+func (d *DocState) textEditor(editing bool) {
 	if d.doc == nil {
 		return
 	}
@@ -29,5 +28,7 @@ func (d *DocState) textEditor(editing bool, styleWidth s.Attr) {
 		SpansVersion: func() int { return d.spansVersion.Get() },
 		Spans:        d.spansForEditor,
 	}
-	richtext.EditorBase(d.doc, opts).Style(styleWidth, s.Padding(10, 12))
+	el := richtext.EditorBase(d.doc, opts)
+	size := el.Size()
+	el.Style(d.editorStyle(size)).KeepScrollbars(true)
 }

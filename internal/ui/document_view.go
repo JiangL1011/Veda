@@ -255,25 +255,85 @@ func (d *DocState) editorArea(editing bool, hasSidebar bool) {
 	})
 }
 
-func (d *DocState) editorWidthAttr() s.Attr {
+const (
+	editorPadY     = 10
+	editorPadX     = 12
+	sidebarResizeW = 5
+)
+
+// editorTargetWidth 返回编辑区文本栏的期望宽度（包含左右内边距），
+// 百分比相对于当前编辑区可用宽度，超出可用宽度时按可用宽度截断。
+func (d *DocState) editorTargetWidth(paneW float32) float32 {
 	amount, percent := store.ParseEditorWidth(d.w.settings().Markdown.EditorWidth)
+	var target float32
 	if percent {
-		return s.Width(s.Percent(float32(amount)))
+		target = paneW * float32(amount) / 100
+	} else {
+		target = float32(amount)
 	}
-	return s.Width(s.Px(float32(amount)))
+	if paneW > 0 && target > paneW {
+		target = paneW
+	}
+	return target
+}
+
+// editorHorizontalPad 让占满编辑区的编辑器保持居中文本栏宽度，
+// 同时把自身滚动条固定到编辑区最右侧。
+func (d *DocState) editorHorizontalPad(paneW float32) float32 {
+	if paneW <= 0 {
+		return editorPadX
+	}
+	pad := (paneW-d.editorTargetWidth(paneW))/2 + editorPadX
+	if pad < editorPadX {
+		return editorPadX
+	}
+	return pad
+}
+
+// editorPaneFallbackWidth 在元素尚未完成第一帧布局（或处于隐藏标签页）时，
+// 根据窗口与侧栏/大纲宽度估算编辑区宽度，避免首帧文本铺满后再跳回居中。
+func (d *DocState) editorPaneFallbackWidth() float32 {
+	c := d.w.c
+	if c == nil {
+		return 0
+	}
+	w := c.Size().Get().Width
+	if ws := d.w.workspace.Peek(); ws != nil && ws.target != nil && ws.target.Kind == "directory" {
+		w -= ws.sidebarWidth.Get() + sidebarResizeW
+	}
+	if d.kind == "markdown" && d.headingOpen.Get() {
+		w -= d.headingWidth.Get() + headingResizeHandleWidth
+	}
+	return w
+}
+
+func (d *DocState) editorPaneWidth(size ui.Reader[ui.Size]) float32 {
+	if w := size.Get().Width; w > 0 {
+		return w
+	}
+	return d.editorPaneFallbackWidth()
+}
+
+// editorStyle 让编辑器占满整个编辑区，再通过左右内边距保持文本栏居中，
+// 这样编辑器自己的滚动条始终贴在编辑区最右侧。
+func (d *DocState) editorStyle(size ui.Reader[ui.Size]) s.Attr {
+	return s.Of(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.Dynamic(func() s.Attr {
+			return s.Padding(editorPadY, d.editorHorizontalPad(d.editorPaneWidth(size)))
+		}),
+	)
 }
 
 func (d *DocState) editorContent(editing bool) {
 	if d.kind == "markdown" {
 		d.markdownToolbar(editing)
 	}
-	styleWidth := s.Dynamic(func() s.Attr {
-		return s.Of(d.editorWidthAttr(), s.MaxWidth(s.Fill), s.Height(s.Fill), s.AlignSelf(s.Center))
-	})
 	if d.kind == "markdown" {
-		d.markdownEditor(editing, styleWidth)
+		d.markdownEditor(editing)
 	} else {
-		d.textEditor(editing, styleWidth)
+		d.textEditor(editing)
 	}
 }
 

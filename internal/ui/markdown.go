@@ -92,7 +92,7 @@ func (d *DocState) markdownToolbar(editing bool) {
 	})
 }
 
-func (d *DocState) markdownEditor(editing bool, styleWidth s.Attr) {
+func (d *DocState) markdownEditor(editing bool) {
 	if d.doc == nil {
 		return
 	}
@@ -113,7 +113,9 @@ func (d *DocState) markdownEditor(editing bool, styleWidth s.Attr) {
 			return false
 		},
 	}
-	richtext.EditorBase(d.doc, opts).Style(styleWidth, s.Padding(10, 12))
+	el := richtext.EditorBase(d.doc, opts)
+	size := el.Size()
+	el.Style(d.editorStyle(size)).KeepScrollbars(true)
 }
 
 func (d *DocState) spansForEditor(p int, st richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
