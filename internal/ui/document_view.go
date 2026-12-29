@@ -48,7 +48,7 @@ func (d *DocState) header(hasSidebar bool) {
 		s.Width(s.Fill), s.Height(40), s.NoShrink(true), s.Padding(0, 12),
 		s.Gap(8), s.Align(s.Center), s.Background(s.Palette.Background),
 	).Children(func() {
-		ui.Text(d.title).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MaxWidth(320))
+		ui.Text(d.title).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		ui.Text(func() string {
 			switch d.status.Get() {
 			case docStatusSaving:
@@ -68,7 +68,6 @@ func (d *DocState) header(hasSidebar bool) {
 			}
 			return mutedText
 		}))
-		ui.Spacer()
 		ui.Show(func() bool {
 			if !d.loaded.Get() || (d.kind != "markdown" && d.kind != "text" && d.kind != "html") {
 				return false
