@@ -104,17 +104,41 @@ func (w *WindowState) createWebView(rawURL, token string) (view ui.NativeWebView
 	}
 	if page := v.Page(); page != nil {
 		page.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
-		page.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
+		page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+			// target="_blank" 或 window.open() 的外部链接交给系统浏览器。
+			if req.UserInitiated && isExternalPreviewURL(req.URL) {
+				_ = w.app.OpenURL(req.URL)
+			}
+			return nil
+		})
 		page.OnWillNavigate(func(e *mygo.NavigateEvent) {
-			if e.URL == "about:blank" {
+			allow, external := previewNavigationAction(e.URL, token)
+			if allow {
 				return
 			}
-			// 允许同一预览会话下的相对/自定义协议导航（Windows 上 WebView2 可能把
-			// 自定义协议改写成 http://<scheme>.localhost/ 形式）。
-			if !strings.Contains(e.URL, "/"+token+"/") && !strings.Contains(e.URL, "/__veda-key/"+token) {
-				e.PreventDefault()
+			if external && e.UserInitiated {
+				_ = w.app.OpenURL(e.URL)
 			}
+			e.PreventDefault()
 		})
 	}
 	return v, v.Destroy, nil
+}
+
+// previewNavigationAction 判断预览页发起的导航：允许同一预览会话内的相对/自定义协议
+// 导航（Windows 上 WebView2 可能把自定义协议改写成 http://<scheme>.localhost/ 形式）；
+// 其他地址阻止，其中外部链接由调用方交给系统浏览器。
+func previewNavigationAction(rawURL, token string) (allow, external bool) {
+	if rawURL == "about:blank" {
+		return true, false
+	}
+	if strings.Contains(rawURL, "/"+token+"/") || strings.Contains(rawURL, "/__veda-key/"+token) {
+		return true, false
+	}
+	return false, isExternalPreviewURL(rawURL)
+}
+
+func isExternalPreviewURL(rawURL string) bool {
+	lower := strings.ToLower(strings.TrimSpace(rawURL))
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "mailto:")
 }
