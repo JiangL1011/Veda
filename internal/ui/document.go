@@ -131,13 +131,13 @@ type DocState struct {
 	savedGen  int
 	closed    bool
 
-	// HTML 预览状态。
-	previewMode    *ui.Signal[bool]
-	previewState   *ui.Signal[int]
-	previewErr     *ui.Signal[string]
-	webView        *ui.Signal[ui.NativeWebView]
-	previewToken   string
-	webViewDestroy func()
+	// HTML 预览状态（WebView 本身由窗口持有并复用）。
+	previewMode         *ui.Signal[bool]
+	previewState        *ui.Signal[int]
+	previewErr          *ui.Signal[string]
+	previewToken        string
+	previewURL          string
+	previewSessionState []byte
 
 	// 查找与高亮。
 	find           *FindState
@@ -191,7 +191,6 @@ func newDocState(tabs *TabsState, path string) *DocState {
 		previewMode:      ui.NewSignal(false),
 		previewState:     ui.NewSignal(previewNone),
 		previewErr:       ui.NewSignal(""),
-		webView:          ui.NewSignal[ui.NativeWebView](nil),
 		headingOpen:      ui.NewSignal(headOpen),
 		headingWidth:     ui.NewSignal(float32(224)),
 		highlightPara:    ui.NewSignal(-1),
@@ -405,6 +404,9 @@ func (d *DocState) applyExternalLoad(res docLoadResult, force bool) {
 	if res.kind == "media" {
 		d.meta = res.meta
 		changed := wasMissing || d.kind != res.kind || d.mediaErr != res.mediaErr || !bytes.Equal(d.mediaData, res.mediaData)
+		if d.isHTML || d.previewToken != "" {
+			d.destroyPreview()
+		}
 		d.kind = res.kind
 		d.isHTML = false
 		d.writable.Set(res.meta.Writable)
@@ -423,6 +425,9 @@ func (d *DocState) applyExternalLoad(res docLoadResult, force bool) {
 	if !isText {
 		d.meta = res.meta
 		if wasMissing || d.kind != res.kind {
+			if d.isHTML || d.previewToken != "" {
+				d.destroyPreview()
+			}
 			d.kind = res.kind
 			d.isHTML = false
 			d.writable.Set(res.meta.Writable)
@@ -451,7 +456,11 @@ func (d *DocState) applyExternalLoad(res docLoadResult, force bool) {
 	}
 	wasEditing := d.editing.Peek()
 	wasPreview := d.previewMode.Peek()
-	d.destroyPreview()
+	keepPreview := d.isHTML && res.kind == "html" && wasPreview && !wasEditing &&
+		d.previewToken != "" && d.w.previewOwner == d.path && d.w.previewHandle != nil
+	if !keepPreview {
+		d.destroyPreview()
+	}
 	d.meta = res.meta
 	d.kind = res.kind
 	d.isHTML = res.kind == "html"
@@ -495,8 +504,12 @@ func (d *DocState) applyExternalLoad(res docLoadResult, force bool) {
 	d.generation.Update(func(v int) int { return v + 1 })
 	d.refreshTitle()
 	d.loaded.Set(true)
-	if d.isHTML && !editing && d.previewMode.Peek() && d.tabs != nil && d.tabs.active.Peek() == d.path {
-		d.ensurePreview()
+	if d.isHTML && !editing && d.previewMode.Peek() {
+		if keepPreview && d.w.previewOwner == d.path && d.w.previewHandle != nil {
+			d.reloadPreview()
+		} else if d.tabs != nil && d.tabs.active.Peek() == d.path {
+			d.ensurePreview()
+		}
 	}
 	if d.pendingReveal != nil {
 		d.revealPendingMatch()
@@ -880,16 +893,24 @@ func (d *DocState) rewritePathKeepDraft(newPath string) {
 }
 
 func (d *DocState) destroyPreview() {
-	if d.webViewDestroy != nil {
-		d.webViewDestroy()
-		d.webViewDestroy = nil
+	if d == nil {
+		return
+	}
+	if d.w != nil && d.w.previewOwner == d.path {
+		d.w.destroyPreviewHandle()
 	}
 	if d.previewToken != "" {
 		d.app.ReleasePreview(d.previewToken)
 		d.previewToken = ""
 	}
-	d.webView.Set(nil)
-	d.previewState.Set(previewNone)
+	d.previewURL = ""
+	d.previewSessionState = nil
+	if d.previewErr != nil {
+		d.previewErr.Set("")
+	}
+	if d.previewState != nil {
+		d.previewState.Set(previewNone)
+	}
 }
 
 func (d *DocState) dispose() {

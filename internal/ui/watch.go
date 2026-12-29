@@ -260,9 +260,7 @@ func (d *DocState) refreshExternalPreview() {
 	if state != previewLive && state != previewLoading {
 		return
 	}
-	d.destroyPreview()
-	d.previewState.Set(previewNone)
-	d.ensurePreview()
+	d.reloadPreview()
 }
 
 func (t *TreeState) refreshLoadedDir(dir string) {

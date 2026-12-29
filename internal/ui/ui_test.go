@@ -200,7 +200,7 @@ func TestTreeInlineRenameCreateDelete(t *testing.T) {
 	assertClean(t, tt)
 }
 
-func TestHTMLPreviewLifecycleLazyRetainDestroy(t *testing.T) {
+func TestHTMLPreviewLifecycleSingleWebViewReuse(t *testing.T) {
 	u, _ := newTestUI(t)
 	dir := t.TempDir()
 	html1 := filepath.Join(dir, "one.html")
@@ -211,56 +211,102 @@ func TestHTMLPreviewLifecycleLazyRetainDestroy(t *testing.T) {
 	ws := w.workspace.Peek()
 	ws.tabs.openFile(html2) // 活动标签为 two.html
 
-	created := 0
-	destroyed := 0
-	w.newWebView = func(rawURL, token string) (ui.NativeWebView, func(), error) {
+	created, loaded, reloaded, destroyed := 0, 0, 0, 0
+	var urls []string
+	var states [][]byte
+	w.newWebView = func(rawURL, token string, sessionState []byte) (*previewWebView, error) {
 		created++
-		return &ui.TestWebView{}, func() { destroyed++ }, nil
+		states = append(states, append([]byte(nil), sessionState...))
+		return &previewWebView{
+			native: &ui.TestWebView{},
+			loadURL: func(rawURL string) error {
+				loaded++
+				urls = append(urls, rawURL)
+				w.markPreviewLive()
+				return nil
+			},
+			reload: func() error {
+				reloaded++
+				w.markPreviewLive()
+				return nil
+			},
+			destroy: func() { destroyed++ },
+			sessionState: func() ([]byte, error) {
+				return []byte("state:" + w.previewOwner), nil
+			},
+		}, nil
 	}
 	tt := ui.NewTester(func() { w.view() }, 1000, 700)
 	tt.Frame()
 	if created != 1 {
 		t.Fatalf("only active HTML tab should create a webview, created=%d", created)
 	}
-	if destroyed != 0 {
-		t.Fatalf("no webview should be destroyed yet, destroyed=%d", destroyed)
+	if loaded != 1 || destroyed != 0 {
+		t.Fatalf("initial load loaded=%d destroyed=%d", loaded, destroyed)
 	}
 
-	// 切换到第一个 HTML 标签：懒创建第二个 WebView。
+	// 切换到第一个 HTML 标签：保存旧页状态并重建唯一 WebView。
 	ws.tabs.activate(html1)
 	tt.Frame()
-	if created != 2 {
-		t.Fatalf("activating second HTML tab should create it, created=%d", created)
+	if created != 2 || loaded != 2 || destroyed != 1 {
+		t.Fatalf("switching HTML tab should recreate webview, created=%d loaded=%d destroyed=%d", created, loaded, destroyed)
 	}
-	if destroyed != 0 {
-		t.Fatalf("switching tabs must keep webviews, destroyed=%d", destroyed)
+	if len(urls) != 2 || !strings.Contains(urls[1], "/one.html") {
+		t.Fatalf("expected second load to target one.html, urls=%v", urls)
 	}
 
-	// 切到源码视图：隐藏 WebView，不销毁。
+	// 切到源码视图：隐藏 WebView，不销毁、不重新加载。
 	if err := tt.Click("查看源码"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if destroyed != 0 || created != 2 {
-		t.Fatalf("source mode must retain webview, created=%d destroyed=%d", created, destroyed)
+	if destroyed != 1 || created != 2 || loaded != 2 {
+		t.Fatalf("source mode must retain webview, created=%d loaded=%d destroyed=%d", created, loaded, destroyed)
 	}
 	if !tt.HasText("one.html") {
 		t.Fatalf("doc header missing after source toggle, texts=%v", tt.Texts())
 	}
+	// 切回预览视图：仍复用当前 WebView。
+	if err := tt.Click("预览 HTML"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if created != 2 || destroyed != 1 {
+		t.Fatalf("preview toggle should reuse webview, created=%d destroyed=%d", created, destroyed)
+	}
+	// 外部资源变化：只重载当前页面，不重建 WebView。
+	ws.tabs.docs[html1].refreshExternalPreview()
+	tt.Frame()
+	if created != 2 || reloaded != 1 || destroyed != 1 {
+		t.Fatalf("reload should reuse webview, created=%d reloaded=%d destroyed=%d", created, reloaded, destroyed)
+	}
 
-	// 关闭第一个 HTML 标签：只销毁它自己的 WebView。
+	// 切回 two.html：应把保存的 SessionState 传给新 WebView。
+	ws.tabs.activate(html2)
+	tt.Frame()
+	if created != 3 || destroyed != 2 || loaded != 3 {
+		t.Fatalf("switching back should recreate webview, created=%d loaded=%d destroyed=%d", created, loaded, destroyed)
+	}
+	if len(states) != 3 || string(states[2]) != "state:"+html2 {
+		t.Fatalf("restored session state = %q, want state:%s", states, html2)
+	}
+	if len(urls) != 3 || !strings.Contains(urls[2], "/two.html") {
+		t.Fatalf("expected third load to target two.html, urls=%v", urls)
+	}
+
+	// 关闭非活动 HTML 标签：不影响窗口 WebView。
 	if !ws.tabs.closeTab(html1) {
 		t.Fatal("close tab failed")
 	}
 	tt.Frame()
-	if destroyed != 1 {
-		t.Fatalf("closing HTML tab should destroy its webview, destroyed=%d", destroyed)
+	if destroyed != 2 || created != 3 {
+		t.Fatalf("closing inactive HTML tab must not destroy shared webview, created=%d destroyed=%d", created, destroyed)
 	}
-	// 关闭最后一个 HTML 标签：全部销毁。
+	// 关闭最后一个 HTML 标签：销毁共享 WebView。
 	ws.tabs.closeTab(html2)
 	tt.Frame()
-	if destroyed != 2 {
-		t.Fatalf("closing last HTML tab should destroy its webview, destroyed=%d", destroyed)
+	if destroyed != 3 {
+		t.Fatalf("closing last HTML tab should destroy webview, destroyed=%d", destroyed)
 	}
 	if ws.tabs.active.Peek() != "" {
 		t.Fatalf("active tab should be empty, got %q", ws.tabs.active.Peek())
@@ -1259,8 +1305,12 @@ func TestWindowDisposeStopsSearchAndPreview(t *testing.T) {
 	writeFile(t, html, "<html><body>hi</body></html>")
 	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: html}, 1)
 	destroyed := 0
-	w.newWebView = func(rawURL, token string) (ui.NativeWebView, func(), error) {
-		return &ui.TestWebView{}, func() { destroyed++ }, nil
+	w.newWebView = func(rawURL, token string, sessionState []byte) (*previewWebView, error) {
+		return &previewWebView{
+			native:  &ui.TestWebView{},
+			loadURL: func(string) error { w.markPreviewLive(); return nil },
+			destroy: func() { destroyed++ },
+		}, nil
 	}
 	tt := ui.NewTester(func() { w.view() }, 900, 600)
 	tt.Frame()

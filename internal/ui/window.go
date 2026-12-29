@@ -44,7 +44,17 @@ type WindowState struct {
 	settingsErr   *ui.Signal[string]
 	settingsTimer *time.Timer
 
-	newWebView func(rawURL, token string) (ui.NativeWebView, func(), error)
+	newWebView func(rawURL, token string, sessionState []byte) (*previewWebView, error)
+
+	// HTML 预览：整个窗口复用一个 WebView，在活动 HTML 标签间切换地址。
+	previewHandle     *previewWebView
+	previewOwner      string
+	previewTokenMu    sync.Mutex
+	previewToken      string
+	previewWebSession *mygo.Session
+	previewCrashes    int
+	previewViewSig    *ui.Signal[ui.NativeWebView]
+	previewOwnerSig   *ui.Signal[string]
 
 	mu     sync.Mutex
 	closed bool
@@ -75,6 +85,8 @@ func newWindowState(u *UI, target *model.OpenTarget, seq int) *WindowState {
 		localeGen:        ui.NewSignal(0),
 		settingsDraft:    ui.NewSignal(u.settings.Peek()),
 		settingsErr:      ui.NewSignal(""),
+		previewViewSig:   ui.NewSignal[ui.NativeWebView](nil),
+		previewOwnerSig:  ui.NewSignal(""),
 	}
 	u.mu.Lock()
 	u.fakeID--
@@ -297,6 +309,7 @@ func (w *WindowState) dispose() {
 	if ws := w.workspace.Peek(); ws != nil {
 		ws.dispose()
 	}
+	w.destroyPreviewHandle()
 	w.app.ReleaseWindowPreviews(w.id)
 }
 
