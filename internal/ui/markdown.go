@@ -113,9 +113,9 @@ func (d *DocState) markdownEditor(editing bool) {
 			return false
 		},
 	}
-	el := richtext.EditorBase(d.doc, opts)
-	size := el.Size()
-	el.Style(d.editorStyle(size)).KeepScrollbars(true)
+	d.editorShell(func() ui.Element {
+		return richtext.EditorBase(d.doc, opts)
+	})
 }
 
 func (d *DocState) spansForEditor(p int, st richtext.ParagraphStyle, spans []ui.Span) []ui.Span {

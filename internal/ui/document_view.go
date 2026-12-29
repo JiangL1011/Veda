@@ -315,14 +315,28 @@ func (d *DocState) editorPaneWidth(size ui.Reader[ui.Size]) float32 {
 
 // editorStyle 让编辑器占满整个编辑区，再通过左右内边距保持文本栏居中，
 // 这样编辑器自己的滚动条始终贴在编辑区最右侧。
+// 上下留白放在外层容器上，避免编辑器元素自身带纵向内边距导致滚动定位偏移。
 func (d *DocState) editorStyle(size ui.Reader[ui.Size]) s.Attr {
 	return s.Of(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 		s.Dynamic(func() s.Attr {
-			return s.Padding(editorPadY, d.editorHorizontalPad(d.editorPaneWidth(size)))
+			return s.Padding(0, d.editorHorizontalPad(d.editorPaneWidth(size)))
 		}),
 	)
+}
+
+// editorShell 给编辑器套一层只带上下留白的容器，横向留白仍由编辑器自身承担，
+// 使滚动条固定在编辑区最右侧，同时保证纵向滚动定位不受内边距影响。
+func (d *DocState) editorShell(build func() ui.Element) {
+	ui.Box().Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0),
+		s.Padding(editorPadY, 0),
+	).Children(func() {
+		el := build()
+		size := el.Size()
+		el.Style(d.editorStyle(size)).KeepScrollbars(true)
+	})
 }
 
 func (d *DocState) editorContent(editing bool) {

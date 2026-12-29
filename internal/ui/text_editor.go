@@ -28,7 +28,7 @@ func (d *DocState) textEditor(editing bool) {
 		SpansVersion: func() int { return d.spansVersion.Get() },
 		Spans:        d.spansForEditor,
 	}
-	el := richtext.EditorBase(d.doc, opts)
-	size := el.Size()
-	el.Style(d.editorStyle(size)).KeepScrollbars(true)
+	d.editorShell(func() ui.Element {
+		return richtext.EditorBase(d.doc, opts)
+	})
 }

@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -295,6 +296,43 @@ func TestMarkdownHeadingPanelReopen(t *testing.T) {
 	}
 	if tt.HasText("展开标题栏") {
 		t.Fatal("reopen handle should hide while panel is open")
+	}
+	assertClean(t, tt)
+}
+
+func TestMarkdownHeadingPanelClickScrollStable(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "note.md")
+	var sb strings.Builder
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&sb, "## Section %02d\n\nParagraph body number %d with some text.\n\n", i, i)
+	}
+	writeFile(t, file, sb.String())
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: file}, 1)
+	d := w.workspace.Peek().tabs.docs[file]
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	tt.Frame()
+	// 标题 8 是第 16 段；重复点击大纲标题后正文标题应稳定停在视口顶部，而不是上下跳动。
+	for i := 0; i < 4; i++ {
+		if err := tt.Click("Section 08"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		var box richtext.ParagraphBox
+		found := false
+		for _, b := range d.doc.VisibleParagraphs() {
+			if b.Index == 16 {
+				box, found = b, true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("click %d: heading paragraph not in view", i+1)
+		}
+		if box.Top < -1 || box.Top > 1 {
+			t.Fatalf("click %d: heading top = %v, want aligned near 0", i+1, box.Top)
+		}
 	}
 	assertClean(t, tt)
 }
