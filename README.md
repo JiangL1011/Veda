@@ -71,14 +71,26 @@ go tool mygo build -platform windows/amd64
 
 ## 自动更新
 
-自动更新使用 MyGo 签名更新（`mygo.Updater` + `plugins/updater`）。`mygo.json` 的 `updates.publicKey` 是更新签名公钥；私钥应由维护者保管并配置为 GitHub Secrets 中的 `MYGO_UPDATER_PRIVATE_KEY`，发布时执行：
+自动更新使用 MyGo 签名更新（`mygo.Updater` + `plugins/updater`）。`mygo.json` 的 `updates.publicKey` 是更新签名公钥；私钥由维护者本地保管，发布时通过环境变量 `MYGO_UPDATER_PRIVATE_KEY` 传入，不会提交到仓库。
+
+本项目不使用 GitHub Actions 构建，发布在本地完成：先更新 `mygo.json` 版本号与 `CHANGELOG.md` 对应 `## <version>` 段落并推送 `v*` 附注 tag，然后在本地执行：
 
 ```bash
-MYGO_UPDATER_PRIVATE_KEY="$(cat path/to/mygo-update.key)" \
+MYGO_UPDATER_PRIVATE_KEY="$(cat ~/.config/veda-signing/mygo-update.key)" \
   go tool mygo build -platform "darwin/arm64,darwin/amd64" -upload
+MYGO_UPDATER_PRIVATE_KEY="$(cat ~/.config/veda-signing/mygo-update.key)" \
+  go tool mygo build -platform "windows/amd64" -upload
 ```
 
-`mygo.json` 中没有私钥路径，私钥不应提交到仓库。发布流程只需推送 `v*` tag，GitHub Actions 会创建 draft release、构建并上传各平台安装包、归档、增量与更新清单。更新说明来自 `CHANGELOG.md` 中对应的 `## <version>` 段落。
+或直接使用脚本一次构建并上传全部平台（默认读取 `~/.config/veda-signing/mygo-update.key`）：
+
+```bash
+scripts/release.sh
+```
+
+`-upload` 会用 `gh` CLI 创建/复用 `v<version>` 的 draft release，上传各平台安装包、归档、增量与更新清单；全部平台上传完成后在 GitHub Release 页面发布草稿并填写更新日志。更新说明来自 `CHANGELOG.md` 中对应的 `## <version>` 段落。
+
+在 macOS 本地编译 Windows 安装包需要安装 NSIS（`brew install makensis`）。
 
 > 从旧版本（Wails/自研更新器）升级到首个 MyGo 签名更新版本时，需要用户手动安装一次新版本；之后的更新由 MyGo 更新器接管。
 
