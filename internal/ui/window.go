@@ -240,6 +240,17 @@ func (w *WindowState) registerWindowShortcuts() {
 			}
 			w.closeTabOrWindow()
 		})
+		// 文件内查找栏打开时，无论焦点在窗口的哪个元素上，Escape 都关闭它。
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			if w.settingsOpen.Peek() {
+				return
+			}
+			if ws := w.workspace.Peek(); ws != nil && ws.tabs != nil {
+				if d := ws.tabs.activeDoc(); d != nil && d.find.open.Peek() {
+					d.find.open.Set(false)
+				}
+			}
+		})
 		bindWindowShortcut(sc.SearchCurrentFile, func() {
 			if w.settingsOpen.Peek() {
 				return

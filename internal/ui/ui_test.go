@@ -1732,3 +1732,130 @@ func TestCloseLastNonWorkspaceTabLeavesWindowEmptyForClose(t *testing.T) {
 		t.Fatalf("last tab should be removed, order=%v active=%q", ws.tabs.order.Peek(), ws.tabs.active.Peek())
 	}
 }
+
+func TestFindBarEscapeClosesWhenFocusOutsideSearchBox(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "note.md")
+	writeFile(t, file, "# Title\n\nAlpha beta alpha\n")
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: file}, 1)
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("alpha")
+	d := w.workspace.Peek().tabs.activeDoc()
+	if d == nil || !d.find.open.Peek() {
+		t.Fatal("find bar should be open")
+	}
+	// 点击正文把焦点移出搜索框，并恢复查找命中选区：编辑器自身会消费
+	// Escape（折叠选区），查找栏仍应被关闭。
+	tt.ClickAt(ui.Point{X: 500, Y: 300})
+	if tt.Focused("查找") {
+		t.Fatal("focus should have left the search field")
+	}
+	if !d.find.open.Peek() {
+		t.Fatal("clicking the editor should not close the find bar")
+	}
+	d.find.compute()
+	if a, z := d.doc.Selection(); a == z {
+		t.Fatal("find should select the match in the editor")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if d.find.open.Peek() {
+		t.Fatal("Escape from editor should close the find bar")
+	}
+	assertClean(t, tt)
+}
+
+func TestFindBarEscapeClosesWithoutFocus(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "note.md")
+	writeFile(t, file, "# Title\n\nalpha\n")
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: file}, 1)
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("alpha")
+	d := w.workspace.Peek().tabs.activeDoc()
+	if d == nil || !d.find.open.Peek() {
+		t.Fatal("find bar should be open")
+	}
+	// 焦点在搜索框内且带有查询词时，Escape 也应直接关闭而非只清空。
+	tt.Key(0, ui.KeyEscape)
+	if d.find.open.Peek() {
+		t.Fatal("Escape in search box should close the find bar")
+	}
+
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.SetFocused(false) // 窗口失焦会清除当前元素的焦点
+	if !d.find.open.Peek() {
+		t.Fatal("find bar should still be open before Escape without focus")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if d.find.open.Peek() {
+		t.Fatal("Escape without focus should close the find bar")
+	}
+	assertClean(t, tt)
+}
+
+func TestWorkspaceSearchEscapeClosesWhenFocusOutsideInput(t *testing.T) {
+	u, _ := newTestUI(t)
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "note.md"), "alpha\n")
+	w := newWindowState(u, &model.OpenTarget{Kind: "directory", Path: root}, 1)
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	tt.Frame()
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
+	ws := w.workspace.Peek()
+	if ws == nil || ws.search == nil || !ws.search.open.Peek() {
+		t.Fatal("workspace search dialog should be open")
+	}
+	if err := tt.Focus("关闭"); err != nil {
+		t.Fatalf("focus dialog close button: %v", err)
+	}
+	if tt.Focused("搜索工作区") {
+		t.Fatal("focus should have left the workspace search input")
+	}
+	// 再次按快捷键应把焦点移回搜索框。
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
+	if !tt.Focused("搜索工作区") {
+		t.Fatal("pressing the workspace search shortcut again should focus the input")
+	}
+	if err := tt.Focus("关闭"); err != nil {
+		t.Fatalf("focus dialog close button: %v", err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if ws.search.open.Peek() {
+		t.Fatal("Escape outside the search input should close workspace search")
+	}
+	assertClean(t, tt)
+}
+
+func TestFindShortcutRefocusesOpenFindBar(t *testing.T) {
+	u, _ := newTestUI(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "note.md")
+	writeFile(t, file, "# Title\n\nalpha\n")
+	w := newWindowState(u, &model.OpenTarget{Kind: "file", Path: file}, 1)
+	tt := ui.NewTester(func() { w.view() }, 1000, 700)
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("alpha")
+	if !tt.Focused("查找") {
+		t.Fatal("find input should be focused right after opening")
+	}
+	tt.ClickAt(ui.Point{X: 500, Y: 300})
+	if tt.Focused("查找") {
+		t.Fatal("focus should have left the search field")
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	if !tt.Focused("查找") {
+		t.Fatal("pressing the find shortcut again should focus the search field")
+	}
+	d := w.workspace.Peek().tabs.activeDoc()
+	if d == nil || !d.find.open.Peek() || d.find.query.Peek() != "alpha" {
+		t.Fatal("find bar and its query should stay open")
+	}
+	assertClean(t, tt)
+}

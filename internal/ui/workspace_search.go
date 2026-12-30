@@ -42,6 +42,8 @@ type WorkspaceSearchState struct {
 	timer  *time.Timer
 	cancel context.CancelFunc
 	seq    int
+
+	input ui.Element
 }
 
 func newWorkspaceSearchState(w *WindowState) *WorkspaceSearchState {
@@ -73,6 +75,11 @@ func (s *WorkspaceSearchState) cancelAll() {
 		s.timer.Stop()
 		s.timer = nil
 	}
+}
+
+// focusInput 把焦点移回搜索框。
+func (s *WorkspaceSearchState) focusInput() {
+	s.input.Focus()
 }
 
 func (s *WorkspaceSearchState) schedule() {
@@ -197,6 +204,9 @@ func (s *WorkspaceSearchState) jump(it wsSearchItem) {
 
 func (s *WorkspaceSearchState) view() {
 	ui.Dialog(s.open, func(panel ui.Element) {
+		// 对话框打开时会拦住窗口级快捷键，这里在模态层内重新绑定工作区搜索
+		// 快捷键，再次按下时把焦点移回搜索框。
+		bindWindowShortcut(s.w.settings().Shortcuts.SearchWorkspace, func() { s.focusInput() })
 		panel.Style(
 			st.Width(780), st.MaxWidth(st.Percent(94)), st.Height(620), st.MaxHeight(st.Percent(88)),
 			st.Padding(0), st.Overflow(st.Clip), st.Background(st.Palette.Background), st.Radius(12),
@@ -206,6 +216,7 @@ func (s *WorkspaceSearchState) view() {
 			ui.Row().Style(st.Padding(12, 14), st.Gap(8), st.Align(st.Center), st.BorderWidth(0, 0, 1, 0), st.BorderColor(st.Palette.Border)).Children(func() {
 				ui.Icon(svgIcon("search")).Style(st.Width(15), st.Height(15), st.NoShrink(true), st.TextColor(st.Palette.TextMuted))
 				input := ui.TextInput(s.query).Placeholder(s.w.tr("search.workspacePlaceholder")).Style(st.Grow(1), st.MinWidth(0)).Label(s.w.tr("search.workspacePlaceholder"))
+				s.input = input
 				input.AutoFocus()
 				input.OnChange(func() { s.schedule() })
 				input.OnKey(func(ev ui.KeyEvent) bool {

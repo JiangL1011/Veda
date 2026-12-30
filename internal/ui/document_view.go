@@ -334,6 +334,15 @@ func (d *DocState) editorShell(build func() ui.Element) {
 		s.Padding(editorPadY, 0),
 	).Children(func() {
 		el := build()
+		// 焦点在编辑器（或其中的块）时，Escape 先关闭打开的文件内查找栏，
+		// 避免被编辑器自身的取消/折叠选区逻辑吞掉。
+		el.OnKey(func(k ui.KeyEvent) bool {
+			if k.Key == ui.KeyEscape && k.Mods == 0 && d.find.open.Peek() {
+				d.find.open.Set(false)
+				return true
+			}
+			return false
+		})
 		size := el.Size()
 		el.Style(d.editorStyle(size)).KeepScrollbars(true)
 	})

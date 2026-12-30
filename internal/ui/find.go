@@ -28,6 +28,8 @@ type FindState struct {
 	matches []model.SearchMatch
 	content string
 	timer   *time.Timer
+
+	input *ui.TextInputElement
 }
 
 func newFindState(d *DocState) *FindState {
@@ -46,12 +48,22 @@ func newFindState(d *DocState) *FindState {
 
 func (f *FindState) start() {
 	if f.open.Peek() {
+		f.focusInput()
 		return
 	}
 	f.open.Set(true)
 	if q := f.query.Peek(); q != "" {
 		f.compute()
 	}
+}
+
+// focusInput 把焦点移回搜索框并选中已有查询词，便于直接输入新内容。
+func (f *FindState) focusInput() {
+	if f.input == nil {
+		return
+	}
+	f.input.Focus()
+	f.input.SetTextSelection(0, utf8.RuneCountInString(f.query.Peek()))
 }
 
 func (f *FindState) options() model.SearchOptions {
@@ -196,8 +208,17 @@ func (f *FindState) findBar() {
 		).Role(ui.RoleToolbar).Label(w.tr("find.title"))
 		bar.Children(func() {
 			in := ui.SearchField(f.query)
+			f.input = in
 			in.Label(w.tr("find.placeholder"))
 			in.Placeholder(w.tr("find.placeholder"))
+			// Escape 先于 SearchField 自带的清空处理，直接关闭整个查找栏。
+			in.OnKey(func(k ui.KeyEvent) bool {
+				if k.Key == ui.KeyEscape && k.Mods == 0 {
+					f.open.Set(false)
+					return true
+				}
+				return false
+			})
 			in.OnTextKey(func(k ui.TextKey) bool {
 				if k.Key != ui.KeyEnter || (k.Mods != 0 && k.Mods != ui.Shift) {
 					return false
@@ -209,8 +230,7 @@ func (f *FindState) findBar() {
 				}
 				return true
 			})
-			in.Focus()
-			in.SetTextSelection(0, utf8.RuneCountInString(f.query.Peek()))
+			f.focusInput()
 			in.Style(s.Grow(1), s.MinWidth(100), s.MaxWidth(360))
 			ui.Text(func() string {
 				if f.query.Get() == "" {

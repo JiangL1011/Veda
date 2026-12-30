@@ -299,9 +299,14 @@ func (ws *WorkspaceState) dropDialogs() {
 }
 
 func (ws *WorkspaceState) openSearch() {
-	if ws.search != nil {
-		ws.search.open.Set(true)
+	if ws.search == nil {
+		return
 	}
+	if ws.search.open.Peek() {
+		ws.search.focusInput()
+		return
+	}
+	ws.search.open.Set(true)
 }
 
 func (ws *WorkspaceState) startFindInActive() {
